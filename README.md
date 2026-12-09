@@ -2,6 +2,8 @@
 
 Bot Telegram per un gioco di gruppo a punti con valuta virtuale ArioCoin.
 
+Per una descrizione approfondita dei flussi di messaggi, comandi, reaction e classifiche, consulta [il documento sul funzionamento dell'applicazione](FUNZIONAMENTO.md).
+
 ## Installazione e avvio
 
 Richiede Python 3.10 o successivo. Installa le dipendenze e avvia il bot:
