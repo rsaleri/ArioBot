@@ -15,7 +15,7 @@ Questo documento descrive il comportamento implementato da ArioBot: come vengono
 
 La partita è separata per gruppo: l'identificativo Telegram del gruppo è la chiave usata per isolare utenti, messaggi, segreti giornalieri, transazioni e classifiche. Avviare il gioco in un gruppo non lo avvia negli altri.
 
-`/start` può essere usato soltanto in un gruppo o supergruppo e solo da un utente che Telegram riconosce come amministratore o proprietario. Il bot verifica il ruolo con Telegram prima di cambiare lo stato; se non riesce a verificare i privilegi, non avvia la partita. Un avvio riuscito registra l'ora locale del messaggio `/start`. Un secondo avvio non modifica la data, i saldi o lo stato esistenti.
+`/start` può essere usato soltanto in un gruppo o supergruppo e solo da un amministratore o dal proprietario. Per gli account normali, il bot verifica il ruolo con Telegram prima di cambiare lo stato; se non riesce a verificare i privilegi, non avvia la partita. Anche un amministratore anonimo può avviare il gioco: Telegram invia il comando a nome della chat del gruppo e il bot accetta il mittente solo se la chat mittente coincide con quella corrente e il messaggio non è un inoltro automatico. I messaggi inviati a nome di un'altra chat non autorizzano l'avvio. Un avvio riuscito registra l'ora locale del messaggio `/start`. Un secondo avvio non modifica la data, i saldi o lo stato esistenti.
 
 La partita può essere avviata solo nella stagione configurata. Il periodo attivo inizia il 1 gennaio alle 00:00 e termina in modo esclusivo il 25 dicembre alle 00:00: tutto il 24 dicembre è quindi giocabile. Le date e gli orari sono valutati nel fuso orario configurato, predefinito `Europe/Rome`.
 

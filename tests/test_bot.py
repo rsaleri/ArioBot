@@ -6,6 +6,8 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 from zoneinfo import ZoneInfo
 
+from telegram.error import TelegramError
+
 from ariobot.bot import (
     _recover_missed_days,
     build_application,
@@ -118,6 +120,8 @@ class BotStartCommandTests(unittest.IsolatedAsyncioTestCase):
         self.message = SimpleNamespace(
             date=datetime(2026, 11, 12, 12, 0, tzinfo=ROME),
             reply_text=AsyncMock(),
+            sender_chat=None,
+            is_automatic_forward=False,
         )
         self.update = SimpleNamespace(
             effective_chat=self.chat,
@@ -144,7 +148,7 @@ class BotStartCommandTests(unittest.IsolatedAsyncioTestCase):
 
         context.bot.get_chat_member.assert_awaited_once_with(-600, 60)
         self.assertFalse(self.store.is_group_started(-600))
-        self.assertIn("Solo un amministratore", self.message.reply_text.await_args.args[0])
+        self.assertIn("Solo i master", self.message.reply_text.await_args.args[0])
 
     async def test_admin_starts_game_and_repeat_does_not_reset_it(self):
         context = self.make_context("administrator")
@@ -159,6 +163,61 @@ class BotStartCommandTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(self.store.group_started_at(-600), started_at)
         self.assertIn("già stato avviato", self.message.reply_text.await_args.args[0])
+
+    async def test_anonymous_group_admin_can_start_without_effective_user(self):
+        context = self.make_context("member")
+        self.message.sender_chat = self.chat
+        self.update.effective_user = None
+
+        await start_command(self.update, context)
+
+        context.bot.get_chat_member.assert_not_awaited()
+        self.assertTrue(self.store.is_group_started(-600))
+        self.assertIn("Il gioco è iniziato", self.message.reply_text.await_args.args[0])
+
+    async def test_anonymous_group_admin_can_start_with_effective_user(self):
+        context = self.make_context("member")
+        self.message.sender_chat = self.chat
+
+        await start_command(self.update, context)
+
+        context.bot.get_chat_member.assert_not_awaited()
+        self.assertTrue(self.store.is_group_started(-600))
+
+    async def test_automatic_forward_from_group_sender_chat_cannot_start(self):
+        context = self.make_context("administrator")
+        self.message.sender_chat = self.chat
+        self.message.is_automatic_forward = True
+
+        await start_command(self.update, context)
+
+        context.bot.get_chat_member.assert_not_awaited()
+        self.assertFalse(self.store.is_group_started(-600))
+
+    async def test_message_sent_as_another_chat_cannot_start(self):
+        context = self.make_context("administrator")
+        self.message.sender_chat = SimpleNamespace(id=-700)
+
+        await start_command(self.update, context)
+
+        context.bot.get_chat_member.assert_not_awaited()
+        self.assertFalse(self.store.is_group_started(-600))
+
+    async def test_group_creator_can_start_game(self):
+        context = self.make_context("creator")
+
+        await start_command(self.update, context)
+
+        self.assertTrue(self.store.is_group_started(-600))
+
+    async def test_telegram_error_while_checking_admin_denies_start(self):
+        context = self.make_context("member")
+        context.bot.get_chat_member.side_effect = TelegramError("unavailable")
+
+        await start_command(self.update, context)
+
+        self.assertFalse(self.store.is_group_started(-600))
+        self.assertEqual(self.message.reply_text.await_count, 1)
 
     async def test_hint_and_leaderboard_require_a_started_game(self):
         context = self.make_context("member")

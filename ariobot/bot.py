@@ -84,17 +84,31 @@ async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
     chat = update.effective_chat
     actor = update.effective_user
     message = update.effective_message
-    if not chat or not actor or not message:
+    if not chat or not message:
         return
-    try:
-        member = await context.bot.get_chat_member(chat.id, actor.id)
-    except TelegramError:
-        LOGGER.warning("Unable to verify administrator status for chat %s", chat.id)
-        await message.reply_text("Negro, chi cazzo sei che non ti conosco?")
-        return
-    if member.status not in ("administrator", "creator", "owner"):
-        await message.reply_text("❌ Solo i master nigga del gruppo possono avviare il gioco, torna a miscelare molotov con latte di suocera.")
-        return
+
+    sender_chat = message.sender_chat
+    if sender_chat:
+        is_anonymous_group_admin = (
+            sender_chat.id == chat.id and not message.is_automatic_forward
+        )
+        if not is_anonymous_group_admin:
+            await message.reply_text(
+                "❌ Solo i master nigga del gruppo possono avviare il gioco, torna a miscelare molotov con latte di suocera."
+            )
+            return
+    else:
+        if not actor:
+            return
+        try:
+            member = await context.bot.get_chat_member(chat.id, actor.id)
+        except TelegramError:
+            LOGGER.warning("Unable to verify administrator status for chat %s", chat.id)
+            await message.reply_text("Negro, chi cazzo sei che non ti conosco?")
+            return
+        if member.status not in ("administrator", "creator", "owner"):
+            await message.reply_text("❌ Solo i master nigga del gruppo possono avviare il gioco, torna a miscelare molotov con latte di suocera.")
+            return
 
     store = _store(context)
     try:
