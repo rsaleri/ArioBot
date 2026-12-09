@@ -169,7 +169,7 @@ class GameStore:
 
     def is_game_active(self, at: datetime | None = None) -> bool:
         current_day = self._local_datetime(at).date()
-        return date(self.game_year, 1, 1) <= current_day < date(self.game_year, 12, 24)
+        return date(self.game_year, 1, 1) <= current_day < date(self.game_year, 12, 25)
 
     def _ensure_group(
         self, connection: sqlite3.Connection, chat_id: int, tracking_start_day: str | None = None
@@ -308,7 +308,7 @@ class GameStore:
 
     def _day_in_season(self, day_text: str) -> bool:
         day_value = date.fromisoformat(day_text)
-        return date(self.game_year, 1, 1) <= day_value < date(self.game_year, 12, 24)
+        return date(self.game_year, 1, 1) <= day_value < date(self.game_year, 12, 25)
 
     def _user_row(self, chat_id: int, user_id: int) -> sqlite3.Row | None:
         return self._connection.execute(
@@ -437,7 +437,7 @@ class GameStore:
 
     def close_pending_days(self, chat_id: int, today: date | datetime) -> list[tuple[str, list[dict]]]:
         today_value = self._local_datetime(today).date() if isinstance(today, datetime) else today
-        last_day = min(today_value - timedelta(days=1), date(self.game_year, 12, 23))
+        last_day = min(today_value - timedelta(days=1), date(self.game_year, 12, 24))
         first_day = date(self.game_year, 1, 1)
         with self._lock:
             group = self._connection.execute(

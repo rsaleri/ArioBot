@@ -19,7 +19,7 @@ Configurazione facoltativa:
 - `ARIOBOT_GAME_YEAR`: anno della stagione; per impostazione predefinita è l'anno corrente nel fuso selezionato.
 - `LOG_LEVEL`: livello dei log Python (predefinito `INFO`).
 
-La stagione va dal 1 gennaio alle 00:00 fino al 24 dicembre alle 00:00, ora locale. Il bot chiude la classifica del giorno precedente a mezzanotte, memorizza ogni chiusura e recupera le chiusure saltate dopo un riavvio. Alla scadenza salva la classifica finale e annuncia il vincitore; in caso di parità annuncia i vincitori ex aequo.
+La stagione va dal 1 gennaio alle 00:00 fino alla mezzanotte tra il 24 e il 25 dicembre, ora locale: il 24 dicembre è quindi l’ultimo giorno di gioco. Il bot chiude la classifica del giorno precedente a mezzanotte, memorizza ogni chiusura e recupera le chiusure saltate dopo un riavvio. Alla scadenza salva la classifica finale e annuncia il vincitore; in caso di parità annuncia i vincitori ex aequo.
 
 ## Configurazione Telegram
 

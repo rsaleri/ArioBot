@@ -29,8 +29,8 @@ HELP_TEXT = (
     "La reaction cambia ogni giorno: chiedi un indizio con /indizio. La classifica del giorno "
     "viene chiusa a mezzanotte.\n\n"
     "Usa /invia @nomeutente numero per trasferire monete a un partecipante registrato, "
-    "/classifica per vedere i saldi e /help per queste regole. Il gioco termina il 24 dicembre "
-    "alle 00:00: vince chi ha più ArioCoin."
+    "/classifica per vedere i saldi e /help per queste regole. Il gioco termina alla mezzanotte "
+    "tra il 24 e il 25 dicembre: vince chi ha più ArioCoin."
 )
 
 
@@ -181,9 +181,9 @@ async def midnight_job(context: ContextTypes.DEFAULT_TYPE) -> None:
     store = _store(context)
     now = datetime.now(store.timezone)
     previous_day = now.date() - timedelta(days=1)
-    if date(store.game_year, 1, 1) <= previous_day < date(store.game_year, 12, 24):
+    if date(store.game_year, 1, 1) <= previous_day < date(store.game_year, 12, 25):
         await _close_and_publish(context.application, store, previous_day)
-    if now.date() >= date(store.game_year, 12, 24):
+    if now.date() >= date(store.game_year, 12, 25):
         for chat_id in store.group_chat_ids():
             result = store.finalize_game(chat_id, now)
             await context.application.bot.send_message(chat_id, _format_final(result), parse_mode="Markdown")
@@ -198,7 +198,7 @@ async def _recover_missed_days(application: Application, store: GameStore) -> No
                 _format_daily(ranking, day_text),
                 parse_mode="Markdown",
             )
-    if now.date() >= date(store.game_year, 12, 24):
+    if now.date() >= date(store.game_year, 12, 25):
         for chat_id in store.group_chat_ids():
             result = store.finalize_game(chat_id, now)
             await application.bot.send_message(chat_id, _format_final(result), parse_mode="Markdown")

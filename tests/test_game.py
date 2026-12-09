@@ -110,12 +110,49 @@ class GameStoreTests(unittest.TestCase):
         )
         self.assertEqual(self.store.close_pending_days(-300, date(2026, 12, 9)), [])
 
-    def test_season_cutoff_is_exclusive_at_december_24_midnight(self):
-        self.assertTrue(self.store.is_game_active(datetime(2026, 12, 23, 23, 59, tzinfo=ROME)))
-        self.assertFalse(self.store.is_game_active(datetime(2026, 12, 24, 0, 0, tzinfo=ROME)))
+    def test_season_cutoff_is_exclusive_at_december_25_midnight(self):
+        self.assertTrue(self.store.is_game_active(datetime(2026, 12, 24, 23, 59, 59, tzinfo=ROME)))
+        self.assertFalse(self.store.is_game_active(datetime(2026, 12, 25, 0, 0, tzinfo=ROME)))
+        self.assertTrue(self.store.is_game_active(datetime(2026, 12, 24, 21, 30, tzinfo=ZoneInfo("UTC"))))
+        self.assertFalse(self.store.is_game_active(datetime(2026, 12, 24, 23, 30, tzinfo=ZoneInfo("UTC"))))
+
+        last_day = date(2026, 12, 24)
+        secret = self.store.get_daily_reaction(-100, last_day)
+        last_message = datetime(2026, 12, 24, 23, 59, 59, tzinfo=ROME)
+        self.store.record_message(-100, 3, 10, "alice", "Alice", last_message)
+        self.assertEqual(
+            self.store.process_reaction_update(-100, 3, last_day, [], [secret], "last-day", last_message),
+            1,
+        )
+        self.store.transfer(-100, 10, "bob", 1, at=last_message, event_key="last-day-transfer")
         with self.assertRaises(InactiveGame):
-            self.store.transfer(-100, 10, "bob", 1, at=datetime(2026, 12, 24, 0, 0, tzinfo=ROME))
-        result = self.store.finalize_game(-100, datetime(2026, 12, 24, 0, 0, tzinfo=ROME))
+            self.store.transfer(
+                -100, 10, "bob", 1, at=datetime(2026, 12, 25, 0, 0, tzinfo=ROME)
+            )
+        self.assertEqual(
+            self.store.process_reaction_update(
+                -100, 3, date(2026, 12, 25), [], [secret], "after-season",
+                datetime(2026, 12, 25, 0, 0, tzinfo=ROME),
+            ),
+            0,
+        )
+
+    def test_recovery_closes_december_24_only_after_it_has_ended(self):
+        self.store.record_message(
+            -400,
+            1,
+            40,
+            "dave",
+            "Dave",
+            datetime(2026, 12, 24, 23, 59, 59, tzinfo=ROME),
+        )
+        self.assertEqual(self.store.close_pending_days(-400, date(2026, 12, 24)), [])
+        recovered = self.store.close_pending_days(-400, date(2026, 12, 25))
+        self.assertEqual([day for day, _ in recovered], ["2026-12-24"])
+
+        with self.assertRaises(InactiveGame):
+            self.store.transfer(-100, 10, "bob", 1, at=datetime(2026, 12, 25, 0, 0, tzinfo=ROME))
+        result = self.store.finalize_game(-100, datetime(2026, 12, 25, 0, 0, tzinfo=ROME))
         self.assertEqual(result["winning_balance"], 50)
         self.assertEqual(len(result["winners"]), 2)
 
