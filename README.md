@@ -19,6 +19,22 @@ Configurazione facoltativa:
 - `ARIOBOT_GAME_YEAR`: anno della stagione; per impostazione predefinita è l'anno corrente nel fuso selezionato.
 - `LOG_LEVEL`: livello dei log Python (predefinito `INFO`).
 
+## Docker
+
+Crea il file di configurazione locale e inserisci il token fornito da BotFather:
+
+```bash
+cp .env.example .env
+```
+
+Avvia il bot con Docker Compose:
+
+```bash
+docker compose up --build -d
+```
+
+Per seguire i log usa `docker compose logs -f ariobot`; per fermare il servizio usa `docker compose down`. Il database SQLite è salvato nel volume Docker `ariobot-data`, quindi resta disponibile dopo la ricreazione del container. Non usare `docker compose down -v` se vuoi conservare i dati: il comando elimina anche il volume. Il file `.env` e i database locali sono esclusi dall'immagine.
+
 La stagione va dal 1 gennaio alle 00:00 fino alla mezzanotte tra il 24 e il 25 dicembre, ora locale: il 24 dicembre è quindi l’ultimo giorno di gioco. Il bot chiude la classifica del giorno precedente a mezzanotte, memorizza ogni chiusura e recupera le chiusure saltate dopo un riavvio. Alla scadenza salva la classifica finale e annuncia il vincitore; in caso di parità annuncia i vincitori ex aequo.
 
 ## Configurazione Telegram

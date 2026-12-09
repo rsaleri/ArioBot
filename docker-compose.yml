@@ -1,0 +1,13 @@
+services:
+  ariobot:
+    build: .
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      ARIOBOT_DATABASE: /data/ariobot.sqlite3
+    volumes:
+      - ariobot-data:/data
+
+volumes:
+  ariobot-data:
