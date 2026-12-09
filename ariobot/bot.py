@@ -8,6 +8,7 @@ from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 from telegram import Update
+from telegram.error import TelegramError
 from telegram.ext import (
     Application,
     CommandHandler,
@@ -24,6 +25,7 @@ LOGGER = logging.getLogger(__name__)
 
 HELP_TEXT = (
     "🎮 *ArioCoin: regole del gioco*\n\n"
+    "Un amministratore deve avviare il gioco nel gruppo con /start.\n"
     "Ogni partecipante parte con 50 ArioCoin. Ogni reaction segreta del giorno ricevuta "
     "su un tuo messaggio ti assegna 1 ArioCoin; se viene rimossa, il relativo punto viene stornato.\n"
     "La reaction cambia ogni giorno: chiedi un indizio con /indizio. La classifica del giorno "
@@ -74,13 +76,50 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         await update.effective_message.reply_text(HELP_TEXT, parse_mode="Markdown")
 
 
+async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not _is_group(update):
+        if update.effective_message:
+            await update.effective_message.reply_text("Questo comando può essere usato solo in un gruppo.")
+        return
+    chat = update.effective_chat
+    actor = update.effective_user
+    message = update.effective_message
+    if not chat or not actor or not message:
+        return
+    try:
+        member = await context.bot.get_chat_member(chat.id, actor.id)
+    except TelegramError:
+        LOGGER.warning("Unable to verify administrator status for chat %s", chat.id)
+        await message.reply_text("Negro, chi cazzo sei che non ti conosco?")
+        return
+    if member.status not in ("administrator", "creator", "owner"):
+        await message.reply_text("❌ Solo i master nigga del gruppo possono avviare il gioco, torna a miscelare molotov con latte di suocera.")
+        return
+
+    store = _store(context)
+    try:
+        started = store.start_game(chat.id, message.date)
+    except InactiveGame as error:
+        await message.reply_text(str(error))
+        return
+    if started:
+        await message.reply_text("🎮 Il gioco è iniziato! Da ora i messaggi del gruppo partecipano al Cala Cadone Crismas Spècial!.")
+    else:
+        await message.reply_text("Negro, sei più in ritardo del postino cubano dissenterico! Il gioco è già stato avviato in questo gruppo!")
+
+
 async def hint_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not _is_group(update):
         return
     store = _store(context)
     now = datetime.now(store.timezone)
-    if not store.is_game_active(now):
-        await update.effective_message.reply_text("Il gioco non è attivo.")
+    if not store.is_group_started(update.effective_chat.id):
+        await update.effective_message.reply_text(
+            "Riesci a tenerlo nelle mutande PER CINQUE MINUTI?!? Un master nigga deve avviare il gioco con /start prima!"
+        )
+        return
+    if not store.is_group_active(update.effective_chat.id, now):
+        await update.effective_message.reply_text("Il gioco non è attivo, negro! Torna a fare il tuo lavoro!")
         return
     hint = store.get_hint(update.effective_chat.id, now.date())
     await update.effective_message.reply_text(f"🕵️ Indizio di oggi: {hint}")
@@ -118,7 +157,13 @@ async def transfer_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -
 async def leaderboard_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not _is_group(update):
         return
-    ranking = _store(context).final_ranking(update.effective_chat.id)
+    store = _store(context)
+    if not store.is_group_started(update.effective_chat.id):
+        await update.effective_message.reply_text(
+            "Riesci a tenerlo nelle mutande PER CINQUE MINUTI?!? Un master nigga deve avviare il gioco con /start prima!"
+        )
+        return
+    ranking = store.final_ranking(update.effective_chat.id)
     if not ranking:
         await update.effective_message.reply_text("La classifica è ancora vuota.")
         return
@@ -173,6 +218,9 @@ async def reaction_update(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
 
 async def _close_and_publish(application: Application, store: GameStore, day: date) -> None:
     for chat_id in store.group_chat_ids():
+        started_at = store.group_started_at(chat_id)
+        if not started_at or day < started_at.date():
+            continue
         ranking = store.close_day(chat_id, day)
         await application.bot.send_message(chat_id, _format_daily(ranking, day.isoformat()), parse_mode="Markdown")
 
@@ -208,6 +256,7 @@ async def _recover_missed_days(application: Application) -> None:
 def build_application(token: str, store: GameStore) -> Application:
     application = Application.builder().token(token).build()
     application.bot_data["game_store"] = store
+    application.add_handler(CommandHandler("start", start_command))
     application.add_handler(CommandHandler("help", help_command))
     application.add_handler(CommandHandler("indizio", hint_command))
     application.add_handler(CommandHandler("invia", transfer_command))

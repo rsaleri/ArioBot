@@ -83,6 +83,7 @@ class GameStore:
                 CREATE TABLE IF NOT EXISTS groups (
                     chat_id INTEGER PRIMARY KEY,
                     tracking_start_day TEXT,
+                    started_at TEXT,
                     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
                 );
                 CREATE TABLE IF NOT EXISTS users (
@@ -147,6 +148,8 @@ class GameStore:
             }
             if "tracking_start_day" not in group_columns:
                 self._connection.execute("ALTER TABLE groups ADD COLUMN tracking_start_day TEXT")
+            if "started_at" not in group_columns:
+                self._connection.execute("ALTER TABLE groups ADD COLUMN started_at TEXT")
             self._connection.execute(
                 """UPDATE groups SET tracking_start_day = COALESCE(
                        (SELECT MIN(messages.day) FROM messages WHERE messages.chat_id = groups.chat_id),
@@ -170,6 +173,47 @@ class GameStore:
     def is_game_active(self, at: datetime | None = None) -> bool:
         current_day = self._local_datetime(at).date()
         return date(self.game_year, 1, 1) <= current_day < date(self.game_year, 12, 25)
+
+    def group_started_at(self, chat_id: int) -> datetime | None:
+        with self._lock:
+            row = self._connection.execute(
+                "SELECT started_at FROM groups WHERE chat_id = ?", (chat_id,)
+            ).fetchone()
+        if not row or not row["started_at"]:
+            return None
+        return self._local_datetime(datetime.fromisoformat(row["started_at"]))
+
+    def is_group_started(self, chat_id: int) -> bool:
+        return self.group_started_at(chat_id) is not None
+
+    def is_group_active(self, chat_id: int, at: datetime | None = None) -> bool:
+        local_time = self._local_datetime(at)
+        started_at = self.group_started_at(chat_id)
+        return bool(started_at and started_at <= local_time and self.is_game_active(local_time))
+
+    def start_game(self, chat_id: int, at: datetime | None = None) -> bool:
+        local_time = self._local_datetime(at)
+        if not self.is_game_active(local_time):
+            raise InactiveGame("La stagione del gioco non è attiva.")
+        started_at = local_time.isoformat()
+        start_day = local_time.date().isoformat()
+        with self._lock, self._connection:
+            row = self._connection.execute(
+                "SELECT started_at FROM groups WHERE chat_id = ?", (chat_id,)
+            ).fetchone()
+            if row and row["started_at"]:
+                return False
+            if row:
+                self._connection.execute(
+                    "UPDATE groups SET started_at = ?, tracking_start_day = ? WHERE chat_id = ?",
+                    (started_at, start_day, chat_id),
+                )
+            else:
+                self._connection.execute(
+                    "INSERT INTO groups(chat_id, tracking_start_day, started_at) VALUES (?, ?, ?)",
+                    (chat_id, start_day, started_at),
+                )
+            return True
 
     def _ensure_group(
         self, connection: sqlite3.Connection, chat_id: int, tracking_start_day: str | None = None
@@ -209,8 +253,17 @@ class GameStore:
     ) -> None:
         """Record sender and date only; message text and media are never persisted."""
         local_time = self._local_datetime(sent_at)
+        if not self.is_game_active(local_time):
+            return
         with self._lock, self._connection:
-            self._ensure_group(self._connection, chat_id, local_time.date().isoformat())
+            group = self._connection.execute(
+                "SELECT started_at FROM groups WHERE chat_id = ?", (chat_id,)
+            ).fetchone()
+            if not group or not group["started_at"]:
+                return
+            started_at = self._local_datetime(datetime.fromisoformat(group["started_at"]))
+            if local_time < started_at:
+                return
             self._upsert_user(self._connection, chat_id, user_id, username, display_name)
             self._connection.execute(
                 """INSERT OR IGNORE INTO messages(chat_id, message_id, sender_id, sent_at, day)
@@ -267,15 +320,25 @@ class GameStore:
         """Apply the net daily-reaction change to the message author's coin balance."""
         day_text = self._day_text(day)
         event_time = self._local_datetime(at)
-        if not self._day_in_season(day_text):
+        if not self._day_in_season(day_text) or not self.is_game_active(event_time):
             return 0
         old_counts, new_counts = Counter(old_reactions), Counter(new_reactions)
         with self._lock, self._connection:
+            group = self._connection.execute(
+                "SELECT started_at FROM groups WHERE chat_id = ?", (chat_id,)
+            ).fetchone()
+            if not group or not group["started_at"]:
+                return 0
+            started_at = self._local_datetime(datetime.fromisoformat(group["started_at"]))
+            if event_time < started_at:
+                return 0
             message = self._connection.execute(
-                "SELECT sender_id FROM messages WHERE chat_id = ? AND message_id = ?",
+                "SELECT sender_id, sent_at FROM messages WHERE chat_id = ? AND message_id = ?",
                 (chat_id, message_id),
             ).fetchone()
             if not message:
+                return 0
+            if self._local_datetime(datetime.fromisoformat(message["sent_at"])) < started_at:
                 return 0
             reaction, _ = self._daily_secret(self._connection, chat_id, day_text)
             cursor = self._connection.execute(
@@ -338,9 +401,9 @@ class GameStore:
         event_key: str | None = None,
     ) -> dict:
         if amount <= 0:
-            raise InvalidTransfer("L'importo deve essere un numero intero positivo.")
-        if not self.is_game_active(at):
-            raise InactiveGame("Il gioco non è attivo.")
+            raise InvalidTransfer("Oh, ma sai come funzionano i numeri?")
+        if not self.is_group_active(chat_id, at):
+            raise InactiveGame("Cazzo vuoi, negro?")
         username = recipient_username.lstrip("@").strip()
         if not username:
             raise InvalidTransfer("Indica il nome utente del destinatario.")
@@ -352,14 +415,14 @@ class GameStore:
                 (chat_id, username),
             ).fetchone()
             if not prior:
-                raise UnknownUser(f"@{username} non è ancora registrato in questo gruppo.")
+                raise UnknownUser(f"@{username} non è ancora sufficientemente negro.")
             recipient_id = prior["user_id"]
             if recipient_id == sender_id:
-                raise InvalidTransfer("Non puoi inviare ArioCoin a te stesso.")
+                raise InvalidTransfer("Ma stai bene? Devo iniziare a trattenere una commissione?")
             sender = self._user_row(chat_id, sender_id)
             recipient = self._user_row(chat_id, recipient_id)
             if not sender or not recipient:
-                raise UnknownUser("Entrambi gli utenti devono aver scritto almeno un messaggio nel gruppo.")
+                raise UnknownUser("Entrambi gli utenti devono aver scritto almeno un messaggio nel gruppo, altrimenti non li conosco. Negro.")
             out_key = f"transfer:{chat_id}:{event_key}:out"
             existing = self._connection.execute(
                 "SELECT 1 FROM transactions WHERE event_key = ?", (out_key,)
@@ -367,7 +430,7 @@ class GameStore:
             if existing:
                 return {"recipient": self._user_dict(recipient), "amount": amount, "duplicate": True}
             if sender["balance"] < amount:
-                raise InsufficientFunds("Non hai abbastanza ArioCoin per questo invio.")
+                raise InsufficientFunds("Negro, sei povero! Non hai abbastanza ArioCoin per questo invio.")
             day_text = local_time.date().isoformat()
             self._connection.execute(
                 "UPDATE users SET balance = balance - ? WHERE chat_id = ? AND user_id = ?",
@@ -395,6 +458,9 @@ class GameStore:
                FROM transactions t JOIN users u
                  ON u.chat_id = t.chat_id AND u.user_id = t.user_id
                WHERE t.chat_id = ? AND t.day = ? AND t.kind = 'reaction'
+                 AND julianday(t.created_at) >= julianday(
+                     (SELECT started_at FROM groups WHERE chat_id = t.chat_id)
+                 )
                GROUP BY u.user_id, u.username, u.display_name
                HAVING SUM(t.amount) > 0
                ORDER BY coins DESC, u.display_name COLLATE NOCASE, u.user_id""",
@@ -411,8 +477,17 @@ class GameStore:
         ]
 
     def daily_ranking(self, chat_id: int, day: date | datetime | str) -> list[dict]:
+        day_text = self._day_text(day)
         with self._lock:
-            return self._daily_ranking(self._connection, chat_id, self._day_text(day))
+            group = self._connection.execute(
+                "SELECT started_at FROM groups WHERE chat_id = ?", (chat_id,)
+            ).fetchone()
+            if not group or not group["started_at"]:
+                return []
+            started_day = self._local_datetime(datetime.fromisoformat(group["started_at"])).date()
+            if date.fromisoformat(day_text) < started_day:
+                return []
+            return self._daily_ranking(self._connection, chat_id, day_text)
 
     def close_day(
         self, chat_id: int, day: date | datetime | str, at: datetime | None = None
@@ -420,7 +495,14 @@ class GameStore:
         day_text = self._day_text(day)
         closed_at = self._local_datetime(at).isoformat()
         with self._lock, self._connection:
-            self._ensure_group(self._connection, chat_id)
+            group = self._connection.execute(
+                "SELECT started_at FROM groups WHERE chat_id = ?", (chat_id,)
+            ).fetchone()
+            if not group or not group["started_at"]:
+                return []
+            started_day = self._local_datetime(datetime.fromisoformat(group["started_at"])).date()
+            if date.fromisoformat(day_text) < started_day or not self._day_in_season(day_text):
+                return []
             row = self._connection.execute(
                 "SELECT ranking_json FROM daily_closures WHERE chat_id = ? AND day = ?",
                 (chat_id, day_text),
@@ -441,10 +523,13 @@ class GameStore:
         first_day = date(self.game_year, 1, 1)
         with self._lock:
             group = self._connection.execute(
-                "SELECT tracking_start_day FROM groups WHERE chat_id = ?", (chat_id,)
+                "SELECT tracking_start_day, started_at FROM groups WHERE chat_id = ?", (chat_id,)
             ).fetchone()
-        if group and group["tracking_start_day"]:
+        if not group or not group["started_at"]:
+            return []
+        if group["tracking_start_day"]:
             first_day = max(first_day, date.fromisoformat(group["tracking_start_day"]))
+        first_day = max(first_day, self._local_datetime(datetime.fromisoformat(group["started_at"])).date())
         if last_day < first_day:
             return []
         with self._lock:
@@ -465,7 +550,12 @@ class GameStore:
 
     def group_chat_ids(self) -> list[int]:
         with self._lock:
-            return [row["chat_id"] for row in self._connection.execute("SELECT chat_id FROM groups")]
+            return [
+                row["chat_id"]
+                for row in self._connection.execute(
+                    "SELECT chat_id FROM groups WHERE started_at IS NOT NULL"
+                )
+            ]
 
     def _final_ranking(self, connection: sqlite3.Connection, chat_id: int) -> list[dict]:
         rows = connection.execute(

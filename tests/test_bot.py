@@ -1,12 +1,19 @@
 import tempfile
 import unittest
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 from zoneinfo import ZoneInfo
 
-from ariobot.bot import _recover_missed_days, build_application, midnight_job
+from ariobot.bot import (
+    _recover_missed_days,
+    build_application,
+    hint_command,
+    leaderboard_command,
+    midnight_job,
+    start_command,
+)
 from ariobot.game import GameStore
 
 
@@ -18,6 +25,7 @@ class BotSeasonEndTests(unittest.IsolatedAsyncioTestCase):
         self.tempdir = tempfile.TemporaryDirectory()
         self.store = GameStore(Path(self.tempdir.name) / "game.sqlite3", game_year=2026)
         last_moment = datetime(2026, 12, 24, 23, 59, 59, tzinfo=ROME)
+        self.store.start_game(-500, datetime(2026, 12, 24, 0, 0, tzinfo=ROME))
         self.store.record_message(-500, 1, 50, "eve", "Eve", last_moment)
         secret = self.store.get_daily_reaction(-500, date(2026, 12, 24))
         self.store.process_reaction_update(
@@ -51,8 +59,7 @@ class BotSeasonEndTests(unittest.IsolatedAsyncioTestCase):
             mocked_datetime.now.return_value = datetime(2026, 12, 24, 0, 0, tzinfo=ROME)
             await midnight_job(context)
 
-        self.assertEqual(self.send_message.await_count, 1)
-        self.assertIn("2026-12-23", self.send_message.await_args.args[1])
+        self.assertEqual(self.send_message.await_count, 0)
         self.assertIsNone(
             self.store._connection.execute(
                 "SELECT 1 FROM final_results WHERE chat_id = -500"
@@ -100,6 +107,67 @@ class BotSeasonEndTests(unittest.IsolatedAsyncioTestCase):
         ]
         self.assertIn("2026-12-24", messages[0])
         self.assertIn("Il gioco è terminato", messages[1])
+
+
+class BotStartCommandTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.tempdir = tempfile.TemporaryDirectory()
+        self.store = GameStore(Path(self.tempdir.name) / "game.sqlite3", game_year=2026)
+        self.chat = SimpleNamespace(type="supergroup", id=-600)
+        self.actor = SimpleNamespace(id=60)
+        self.message = SimpleNamespace(
+            date=datetime(2026, 11, 12, 12, 0, tzinfo=ROME),
+            reply_text=AsyncMock(),
+        )
+        self.update = SimpleNamespace(
+            effective_chat=self.chat,
+            effective_user=self.actor,
+            effective_message=self.message,
+        )
+
+    def tearDown(self):
+        self.store.close()
+        self.tempdir.cleanup()
+
+    def make_context(self, status):
+        bot = SimpleNamespace(
+            get_chat_member=AsyncMock(return_value=SimpleNamespace(status=status))
+        )
+        return SimpleNamespace(
+            bot=bot,
+            application=SimpleNamespace(bot_data={"game_store": self.store}),
+        )
+
+    async def test_non_admin_cannot_start_game(self):
+        context = self.make_context("member")
+        await start_command(self.update, context)
+
+        context.bot.get_chat_member.assert_awaited_once_with(-600, 60)
+        self.assertFalse(self.store.is_group_started(-600))
+        self.assertIn("Solo un amministratore", self.message.reply_text.await_args.args[0])
+
+    async def test_admin_starts_game_and_repeat_does_not_reset_it(self):
+        context = self.make_context("administrator")
+        await start_command(self.update, context)
+        started_at = self.store.group_started_at(-600)
+        self.assertEqual(started_at, self.message.date)
+        self.assertIn("Il gioco è iniziato", self.message.reply_text.await_args.args[0])
+
+        self.message.reply_text.reset_mock()
+        self.message.date += timedelta(minutes=5)
+        await start_command(self.update, context)
+
+        self.assertEqual(self.store.group_started_at(-600), started_at)
+        self.assertIn("già stato avviato", self.message.reply_text.await_args.args[0])
+
+    async def test_hint_and_leaderboard_require_a_started_game(self):
+        context = self.make_context("member")
+        await hint_command(self.update, context)
+        self.assertIn("non è ancora iniziato", self.message.reply_text.await_args.args[0])
+
+        self.message.reply_text.reset_mock()
+        await leaderboard_command(self.update, context)
+        self.assertIn("non è ancora iniziato", self.message.reply_text.await_args.args[0])
 
 
 if __name__ == "__main__":

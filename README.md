@@ -35,25 +35,30 @@ docker compose up --build -d
 
 Per seguire i log usa `docker compose logs -f ariobot`; per fermare il servizio usa `docker compose down`. Il database SQLite è salvato nel volume Docker `ariobot-data`, quindi resta disponibile dopo la ricreazione del container. Non usare `docker compose down -v` se vuoi conservare i dati: il comando elimina anche il volume. Il file `.env` e i database locali sono esclusi dall'immagine.
 
-La stagione va dal 1 gennaio alle 00:00 fino alla mezzanotte tra il 24 e il 25 dicembre, ora locale: il 24 dicembre è quindi l’ultimo giorno di gioco. Il bot chiude la classifica del giorno precedente a mezzanotte, memorizza ogni chiusura e recupera le chiusure saltate dopo un riavvio. Alla scadenza salva la classifica finale e annuncia il vincitore; in caso di parità annuncia i vincitori ex aequo.
+La stagione va dal 1 gennaio alle 00:00 fino alla mezzanotte tra il 24 e il 25 dicembre, ora locale: il 24 dicembre è quindi l’ultimo giorno di gioco. In ogni gruppo il gioco resta inattivo finché un amministratore non invia `/start`; chi non è amministratore riceve un messaggio di errore. Da quel momento vengono registrati i messaggi e le reaction, mentre gli eventi precedenti all’avvio non assegnano punti. L’avvio non può essere ripetuto per azzerare o modificare la partita. Il bot chiude la classifica del giorno precedente a mezzanotte, memorizza ogni chiusura e recupera quelle saltate dopo un riavvio; alla scadenza salva la classifica finale e annuncia il vincitore, oppure i vincitori ex aequo.
 
 ## Configurazione Telegram
 
 1. Crea il bot tramite BotFather e configura `TELEGRAM_BOT_TOKEN`.
 2. Disattiva la modalità privacy del bot in BotFather (`/setprivacy` → `Disable`), altrimenti Telegram non gli consegna tutti i messaggi del gruppo.
 3. Aggiungilo al gruppo come amministratore: Telegram richiede privilegi da amministratore per consegnare gli aggiornamenti sulle reaction di gruppo. Il bot richiede gli aggiornamenti `message_reaction` e registra la modifica solo se conosce già il messaggio originale.
+4. In ciascun gruppo, un amministratore deve inviare `/start` per avviare la partita.
 
 Gli aggiornamenti delle reaction non sono retroattivi: messaggi precedenti all'avvio o non ricevuti dal bot non possono essere attribuiti. Le reaction anonime sono attribuite al messaggio reagito, non al partecipante che ha reagito.
 
 ## Regole e comandi
 
 - Ogni utente viene inizializzato con 50 ArioCoin quando il bot registra il suo primo messaggio nel gruppo.
+- Prima di `/start` non vengono registrati messaggi e non è possibile usare le funzioni del gioco; dopo l'avvio, un nuovo `/start` non resetta la partita.
 - Il testo, le didascalie e i media dei messaggi non vengono salvati. SQLite conserva solo ID del gruppo e del messaggio, autore, data, profilo Telegram minimo, saldi, segreti del giorno e transazioni.
 - Una reaction segreta del giorno aggiunta a un messaggio vale 1 ArioCoin per l'autore; se viene rimossa, il punto viene stornato. La reaction del giorno non si ripete in due giorni consecutivi nello stesso gruppo.
 - `/indizio`: riceve l'indovinello del giorno senza rivelare la reaction.
 - `/invia @nomeutente numero`: trasferisce ArioCoin a un utente già registrato nel gruppo. Sono ammessi solo importi positivi e il mittente deve avere un saldo sufficiente.
 - `/classifica`: mostra i saldi correnti.
 - `/help`: mostra le regole del gioco.
+- `/start`: avvia la partita nel gruppo; è riservato agli amministratori.
+
+I database creati con versioni precedenti vengono migrati senza cancellare utenti o saldi, ma i gruppi non risultano avviati: serve comunque `/start`. I dati esistenti vengono conservati e non sono ricalcolati; messaggi e reaction precedenti all'avvio non generano nuovi punti.
 
 La valuta è virtuale e non ha valore monetario. Gli username possono cambiare; un partecipante senza username è mostrato con il nome Telegram e non può essere destinatario del comando `/invia`.
 

@@ -1,6 +1,7 @@
+import sqlite3
 import tempfile
 import unittest
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -21,6 +22,7 @@ class GameStoreTests(unittest.TestCase):
         self.tempdir = tempfile.TemporaryDirectory()
         self.store = GameStore(Path(self.tempdir.name) / "game.sqlite3", game_year=2026)
         self.now = datetime(2026, 11, 12, 12, 0, tzinfo=ROME)
+        self.store.start_game(-100, self.now)
         self.store.record_message(-100, 1, 10, "alice", "Alice", self.now)
         self.store.record_message(-100, 2, 20, "bob", "Bob", self.now)
 
@@ -35,6 +37,97 @@ class GameStoreTests(unittest.TestCase):
             row["name"] for row in self.store._connection.execute("PRAGMA table_info(messages)")
         }
         self.assertEqual(message_columns, {"chat_id", "message_id", "sender_id", "sent_at", "day"})
+
+    def test_group_requires_explicit_start_and_restart_keeps_original_start(self):
+        unstarted = Path(self.tempdir.name) / "unstarted.sqlite3"
+        store = GameStore(unstarted, game_year=2026)
+        try:
+            store.record_message(-101, 1, 11, "carol", "Carol", self.now)
+            self.assertFalse(store.is_group_started(-101))
+            self.assertIsNone(store.user(-101, 11))
+            with self.assertRaises(InactiveGame):
+                store.transfer(-101, 11, "nobody", 1, at=self.now)
+
+            self.assertTrue(store.start_game(-101, self.now))
+            self.assertFalse(store.start_game(-101, self.now + timedelta(minutes=1)))
+            self.assertEqual(store.group_started_at(-101), self.now)
+            store.record_message(-101, 2, 11, "carol", "Carol", self.now)
+            self.assertEqual(store.user(-101, 11)["balance"], 50)
+        finally:
+            store.close()
+
+    def test_existing_database_migrates_as_unstarted_without_losing_balances(self):
+        database = Path(self.tempdir.name) / "legacy.sqlite3"
+        connection = sqlite3.connect(database)
+        connection.executescript(
+            """
+            CREATE TABLE groups (
+                chat_id INTEGER PRIMARY KEY,
+                tracking_start_day TEXT,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            );
+            CREATE TABLE users (
+                chat_id INTEGER NOT NULL REFERENCES groups(chat_id),
+                user_id INTEGER NOT NULL,
+                username TEXT,
+                display_name TEXT NOT NULL,
+                balance INTEGER NOT NULL DEFAULT 50,
+                PRIMARY KEY (chat_id, user_id)
+            );
+            INSERT INTO groups(chat_id, tracking_start_day) VALUES (-102, '2026-01-01');
+            INSERT INTO users(chat_id, user_id, username, display_name, balance)
+                VALUES (-102, 12, 'dave', 'Dave', 83);
+            """
+        )
+        connection.close()
+
+        store = GameStore(database, game_year=2026)
+        try:
+            self.assertFalse(store.is_group_started(-102))
+            self.assertEqual(store.user(-102, 12)["balance"], 83)
+            self.assertEqual(store.group_chat_ids(), [])
+        finally:
+            store.close()
+
+    def test_messages_and_reactions_before_group_start_are_ignored(self):
+        chat_id = -103
+        before_start = self.now - timedelta(minutes=1)
+        self.store._connection.execute(
+            "INSERT INTO groups(chat_id, tracking_start_day, started_at) VALUES (?, ?, ?)",
+            (chat_id, before_start.date().isoformat(), None),
+        )
+        self.store._connection.execute(
+            """INSERT INTO transactions
+               (chat_id, user_id, kind, amount, day, event_key, reference, created_at)
+               VALUES (?, ?, 'reaction', 7, ?, 'legacy-reaction', '1', ?)""",
+            (chat_id, 13, before_start.date().isoformat(), before_start.isoformat()),
+        )
+        self.store.record_message(chat_id, 1, 13, "erin", "Erin", before_start)
+        self.assertIsNone(self.store.user(chat_id, 13))
+
+        start = self.store.start_game(chat_id, self.now)
+        self.assertTrue(start)
+        self.store._connection.execute(
+            "INSERT INTO users(chat_id, user_id, username, display_name) VALUES (?, ?, ?, ?)",
+            (chat_id, 13, "erin", "Erin"),
+        )
+        self.store._connection.execute(
+            "INSERT INTO messages(chat_id, message_id, sender_id, sent_at, day) VALUES (?, ?, ?, ?, ?)",
+            (chat_id, 99, 13, before_start.isoformat(), before_start.date().isoformat()),
+        )
+        secret = self.store.get_daily_reaction(chat_id, self.now.date())
+        self.assertEqual(
+            self.store.process_reaction_update(
+                chat_id, 99, self.now.date(), [], [secret], "old-message", self.now
+            ),
+            0,
+        )
+        self.assertEqual(self.store.user(chat_id, 13)["balance"], 50)
+        self.assertEqual(self.store.daily_ranking(chat_id, self.now.date()), [])
+
+    def test_start_is_rejected_outside_the_season(self):
+        with self.assertRaises(InactiveGame):
+            self.store.start_game(-104, datetime(2026, 12, 25, 0, 0, tzinfo=ROME))
 
     def test_reaction_add_remove_and_duplicate_update_are_atomic(self):
         day = date(2026, 11, 12)
@@ -55,6 +148,7 @@ class GameStoreTests(unittest.TestCase):
         next_day = self.store.get_daily_reaction(-100, date(2026, 11, 13))
         other_group = self.store.get_daily_reaction(-200, day)
         self.assertNotEqual(first, next_day)
+        self.store.start_game(-200, self.now)
         self.store.record_message(-200, 1, 10, "alice", "Alice", self.now)
         self.assertEqual(self.store.user(-200, 10)["balance"], 50)
         self.assertEqual(self.store.daily_ranking(-100, day), [])
@@ -108,6 +202,15 @@ class GameStoreTests(unittest.TestCase):
             "Carol",
             datetime(2026, 12, 9, 12, 0, tzinfo=ROME),
         )
+        self.store.start_game(-300, datetime(2026, 12, 9, 12, 0, tzinfo=ROME))
+        self.store.record_message(
+            -300,
+            2,
+            30,
+            "carol",
+            "Carol",
+            datetime(2026, 12, 9, 12, 0, tzinfo=ROME),
+        )
         self.assertEqual(self.store.close_pending_days(-300, date(2026, 12, 9)), [])
 
     def test_season_cutoff_is_exclusive_at_december_25_midnight(self):
@@ -138,6 +241,7 @@ class GameStoreTests(unittest.TestCase):
         )
 
     def test_recovery_closes_december_24_only_after_it_has_ended(self):
+        self.store.start_game(-400, datetime(2026, 12, 24, 23, 59, 59, tzinfo=ROME))
         self.store.record_message(
             -400,
             1,
