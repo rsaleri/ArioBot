@@ -189,7 +189,8 @@ async def midnight_job(context: ContextTypes.DEFAULT_TYPE) -> None:
             await context.application.bot.send_message(chat_id, _format_final(result), parse_mode="Markdown")
 
 
-async def _recover_missed_days(application: Application, store: GameStore) -> None:
+async def _recover_missed_days(application: Application) -> None:
+    store = application.bot_data["game_store"]
     now = datetime.now(store.timezone)
     for chat_id in store.group_chat_ids():
         for day_text, ranking in store.close_pending_days(chat_id, now.date()):
