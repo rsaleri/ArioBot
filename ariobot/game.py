@@ -1,0 +1,499 @@
+"""SQLite-backed game rules and accounting for the ArioBot Telegram game."""
+
+from __future__ import annotations
+
+import json
+import random
+import sqlite3
+import threading
+import uuid
+from collections import Counter
+from datetime import date, datetime, timedelta
+from pathlib import Path
+from typing import Iterable
+from zoneinfo import ZoneInfo
+
+
+DEFAULT_REACTIONS = (
+    ("🎃", "È la reaction preferita di Mario Giordano."),
+    ("💩", "È un piccolo regalo marrone che nessuno vorrebbe trovare sotto l'albero."),
+    ("❤️", "È il simbolo che batte più forte quando qualcuno ti sta a cuore."),
+    ("🔥", "La usi quando qualcosa è davvero pazzesco: va a ruba e scotta."),
+    ("🍕", "È rotonda, si condivide volentieri e mette d'accordo quasi tutti."),
+    ("🦄", "È un cavallo leggendario con un accessorio appuntito sulla fronte."),
+    ("👏", "Due mani che si incontrano per fare i complimenti."),
+    ("🤔", "Una faccia pensierosa si chiede quale sia la risposta."),
+    ("🥶", "Quando fa molto freddo, questa faccia trema."),
+    ("🎉", "È quello che non può mancare quando c'è qualcosa da festeggiare."),
+)
+
+
+class GameError(Exception):
+    """Base class for expected game-rule errors."""
+
+
+class InactiveGame(GameError):
+    """Raised when an operation is requested outside the active season."""
+
+
+class UnknownUser(GameError):
+    """Raised when a Telegram user or username is not known in this group."""
+
+
+class InsufficientFunds(GameError):
+    """Raised when a transfer would exceed the sender's balance."""
+
+
+class InvalidTransfer(GameError):
+    """Raised when a transfer amount or target is invalid."""
+
+
+class GameStore:
+    """Stores users, message metadata, reaction transactions and rankings."""
+
+    def __init__(
+        self,
+        database_path: str | Path,
+        timezone_name: str = "Europe/Rome",
+        game_year: int | None = None,
+        reactions: Iterable[tuple[str, str]] = DEFAULT_REACTIONS,
+    ) -> None:
+        self.timezone = ZoneInfo(timezone_name)
+        self.game_year = game_year or datetime.now(self.timezone).year
+        self.reactions = tuple(reactions)
+        if not self.reactions:
+            raise ValueError("At least one daily reaction is required")
+        path = str(database_path)
+        if path != ":memory:":
+            Path(path).parent.mkdir(parents=True, exist_ok=True)
+        self._lock = threading.RLock()
+        self._connection = sqlite3.connect(path, check_same_thread=False)
+        self._connection.row_factory = sqlite3.Row
+        self._connection.execute("PRAGMA foreign_keys = ON")
+        self._create_schema()
+
+    def close(self) -> None:
+        with self._lock:
+            self._connection.close()
+
+    def _create_schema(self) -> None:
+        with self._lock, self._connection:
+            self._connection.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS groups (
+                    chat_id INTEGER PRIMARY KEY,
+                    tracking_start_day TEXT,
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                );
+                CREATE TABLE IF NOT EXISTS users (
+                    chat_id INTEGER NOT NULL REFERENCES groups(chat_id),
+                    user_id INTEGER NOT NULL,
+                    username TEXT,
+                    display_name TEXT NOT NULL,
+                    balance INTEGER NOT NULL DEFAULT 50,
+                    PRIMARY KEY (chat_id, user_id)
+                );
+                CREATE INDEX IF NOT EXISTS users_username_idx
+                    ON users(chat_id, username COLLATE NOCASE);
+                CREATE TABLE IF NOT EXISTS messages (
+                    chat_id INTEGER NOT NULL REFERENCES groups(chat_id),
+                    message_id INTEGER NOT NULL,
+                    sender_id INTEGER NOT NULL,
+                    sent_at TEXT NOT NULL,
+                    day TEXT NOT NULL,
+                    PRIMARY KEY (chat_id, message_id)
+                );
+                CREATE TABLE IF NOT EXISTS daily_secrets (
+                    chat_id INTEGER NOT NULL REFERENCES groups(chat_id),
+                    day TEXT NOT NULL,
+                    reaction TEXT NOT NULL,
+                    hint TEXT NOT NULL,
+                    PRIMARY KEY (chat_id, day)
+                );
+                CREATE TABLE IF NOT EXISTS processed_updates (
+                    chat_id INTEGER NOT NULL,
+                    event_key TEXT NOT NULL,
+                    PRIMARY KEY (chat_id, event_key)
+                );
+                CREATE TABLE IF NOT EXISTS transactions (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    chat_id INTEGER NOT NULL REFERENCES groups(chat_id),
+                    user_id INTEGER NOT NULL,
+                    kind TEXT NOT NULL,
+                    amount INTEGER NOT NULL,
+                    day TEXT NOT NULL,
+                    event_key TEXT UNIQUE,
+                    reference TEXT,
+                    created_at TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS transactions_day_idx
+                    ON transactions(chat_id, day, kind);
+                CREATE TABLE IF NOT EXISTS daily_closures (
+                    chat_id INTEGER NOT NULL REFERENCES groups(chat_id),
+                    day TEXT NOT NULL,
+                    ranking_json TEXT NOT NULL,
+                    closed_at TEXT NOT NULL,
+                    PRIMARY KEY (chat_id, day)
+                );
+                CREATE TABLE IF NOT EXISTS final_results (
+                    chat_id INTEGER PRIMARY KEY REFERENCES groups(chat_id),
+                    ranking_json TEXT NOT NULL,
+                    finished_at TEXT NOT NULL
+                );
+                """
+            )
+            group_columns = {
+                row["name"] for row in self._connection.execute("PRAGMA table_info(groups)")
+            }
+            if "tracking_start_day" not in group_columns:
+                self._connection.execute("ALTER TABLE groups ADD COLUMN tracking_start_day TEXT")
+            self._connection.execute(
+                """UPDATE groups SET tracking_start_day = COALESCE(
+                       (SELECT MIN(messages.day) FROM messages WHERE messages.chat_id = groups.chat_id),
+                       substr(created_at, 1, 10)
+                   ) WHERE tracking_start_day IS NULL"""
+            )
+
+    def _local_datetime(self, value: datetime | None = None) -> datetime:
+        value = value or datetime.now(self.timezone)
+        if value.tzinfo is None:
+            value = value.replace(tzinfo=self.timezone)
+        return value.astimezone(self.timezone)
+
+    def _day_text(self, value: date | datetime | str) -> str:
+        if isinstance(value, str):
+            return date.fromisoformat(value[:10]).isoformat()
+        if isinstance(value, datetime):
+            return self._local_datetime(value).date().isoformat()
+        return value.isoformat()
+
+    def is_game_active(self, at: datetime | None = None) -> bool:
+        current_day = self._local_datetime(at).date()
+        return date(self.game_year, 1, 1) <= current_day < date(self.game_year, 12, 24)
+
+    def _ensure_group(
+        self, connection: sqlite3.Connection, chat_id: int, tracking_start_day: str | None = None
+    ) -> None:
+        start_day = tracking_start_day or self._local_datetime().date().isoformat()
+        connection.execute(
+            "INSERT OR IGNORE INTO groups(chat_id, tracking_start_day) VALUES (?, ?)",
+            (chat_id, start_day),
+        )
+
+    def _upsert_user(
+        self,
+        connection: sqlite3.Connection,
+        chat_id: int,
+        user_id: int,
+        username: str | None,
+        display_name: str,
+    ) -> None:
+        self._ensure_group(connection, chat_id)
+        connection.execute(
+            """INSERT INTO users(chat_id, user_id, username, display_name)
+               VALUES (?, ?, ?, ?)
+               ON CONFLICT(chat_id, user_id) DO UPDATE SET
+                   username = excluded.username,
+                   display_name = excluded.display_name""",
+            (chat_id, user_id, username, display_name),
+        )
+
+    def record_message(
+        self,
+        chat_id: int,
+        message_id: int,
+        user_id: int,
+        username: str | None,
+        display_name: str,
+        sent_at: datetime,
+    ) -> None:
+        """Record sender and date only; message text and media are never persisted."""
+        local_time = self._local_datetime(sent_at)
+        with self._lock, self._connection:
+            self._ensure_group(self._connection, chat_id, local_time.date().isoformat())
+            self._upsert_user(self._connection, chat_id, user_id, username, display_name)
+            self._connection.execute(
+                """INSERT OR IGNORE INTO messages(chat_id, message_id, sender_id, sent_at, day)
+                   VALUES (?, ?, ?, ?, ?)""",
+                (chat_id, message_id, user_id, local_time.isoformat(), local_time.date().isoformat()),
+            )
+
+    def _daily_secret(
+        self, connection: sqlite3.Connection, chat_id: int, day: str
+    ) -> tuple[str, str]:
+        row = connection.execute(
+            "SELECT reaction, hint FROM daily_secrets WHERE chat_id = ? AND day = ?",
+            (chat_id, day),
+        ).fetchone()
+        if row:
+            return row["reaction"], row["hint"]
+
+        previous = connection.execute(
+            """SELECT reaction FROM daily_secrets
+               WHERE chat_id = ? AND day < ? ORDER BY day DESC LIMIT 1""",
+            (chat_id, day),
+        ).fetchone()
+        candidates = [item for item in self.reactions if not previous or item[0] != previous["reaction"]]
+        reaction, hint = random.SystemRandom().choice(candidates or list(self.reactions))
+        connection.execute(
+            "INSERT INTO daily_secrets(chat_id, day, reaction, hint) VALUES (?, ?, ?, ?)",
+            (chat_id, day, reaction, hint),
+        )
+        return reaction, hint
+
+    def get_hint(self, chat_id: int, day: date | datetime | str) -> str:
+        day_text = self._day_text(day)
+        with self._lock, self._connection:
+            self._ensure_group(self._connection, chat_id, day_text)
+            return self._daily_secret(self._connection, chat_id, day_text)[1]
+
+    def get_daily_reaction(self, chat_id: int, day: date | datetime | str) -> str:
+        """Return the secret for internal use and tests; never call from public handlers."""
+        day_text = self._day_text(day)
+        with self._lock, self._connection:
+            self._ensure_group(self._connection, chat_id, day_text)
+            return self._daily_secret(self._connection, chat_id, day_text)[0]
+
+    def process_reaction_update(
+        self,
+        chat_id: int,
+        message_id: int,
+        day: date | datetime | str,
+        old_reactions: Iterable[str],
+        new_reactions: Iterable[str],
+        event_key: str,
+        at: datetime | None = None,
+    ) -> int:
+        """Apply the net daily-reaction change to the message author's coin balance."""
+        day_text = self._day_text(day)
+        event_time = self._local_datetime(at)
+        if not self._day_in_season(day_text):
+            return 0
+        old_counts, new_counts = Counter(old_reactions), Counter(new_reactions)
+        with self._lock, self._connection:
+            message = self._connection.execute(
+                "SELECT sender_id FROM messages WHERE chat_id = ? AND message_id = ?",
+                (chat_id, message_id),
+            ).fetchone()
+            if not message:
+                return 0
+            reaction, _ = self._daily_secret(self._connection, chat_id, day_text)
+            cursor = self._connection.execute(
+                "INSERT OR IGNORE INTO processed_updates(chat_id, event_key) VALUES (?, ?)",
+                (chat_id, str(event_key)),
+            )
+            if cursor.rowcount == 0:
+                return 0
+            delta = new_counts[reaction] - old_counts[reaction]
+            if delta:
+                self._connection.execute(
+                    "UPDATE users SET balance = balance + ? WHERE chat_id = ? AND user_id = ?",
+                    (delta, chat_id, message["sender_id"]),
+                )
+                self._connection.execute(
+                    """INSERT INTO transactions
+                       (chat_id, user_id, kind, amount, day, event_key, reference, created_at)
+                       VALUES (?, ?, 'reaction', ?, ?, ?, ?, ?)""",
+                    (
+                        chat_id,
+                        message["sender_id"],
+                        delta,
+                        day_text,
+                        f"reaction:{chat_id}:{event_key}",
+                        str(message_id),
+                        event_time.isoformat(),
+                    ),
+                )
+            return delta
+
+    def _day_in_season(self, day_text: str) -> bool:
+        day_value = date.fromisoformat(day_text)
+        return date(self.game_year, 1, 1) <= day_value < date(self.game_year, 12, 24)
+
+    def _user_row(self, chat_id: int, user_id: int) -> sqlite3.Row | None:
+        return self._connection.execute(
+            "SELECT * FROM users WHERE chat_id = ? AND user_id = ?", (chat_id, user_id)
+        ).fetchone()
+
+    def _user_dict(self, row: sqlite3.Row) -> dict:
+        return {
+            "user_id": row["user_id"],
+            "username": row["username"],
+            "display_name": row["display_name"],
+            "balance": row["balance"],
+        }
+
+    def user(self, chat_id: int, user_id: int) -> dict | None:
+        with self._lock:
+            row = self._user_row(chat_id, user_id)
+            return self._user_dict(row) if row else None
+
+    def transfer(
+        self,
+        chat_id: int,
+        sender_id: int,
+        recipient_username: str,
+        amount: int,
+        at: datetime | None = None,
+        event_key: str | None = None,
+    ) -> dict:
+        if amount <= 0:
+            raise InvalidTransfer("L'importo deve essere un numero intero positivo.")
+        if not self.is_game_active(at):
+            raise InactiveGame("Il gioco non è attivo.")
+        username = recipient_username.lstrip("@").strip()
+        if not username:
+            raise InvalidTransfer("Indica il nome utente del destinatario.")
+        event_key = event_key or str(uuid.uuid4())
+        local_time = self._local_datetime(at)
+        with self._lock, self._connection:
+            prior = self._connection.execute(
+                "SELECT user_id FROM users WHERE chat_id = ? AND username = ? COLLATE NOCASE",
+                (chat_id, username),
+            ).fetchone()
+            if not prior:
+                raise UnknownUser(f"@{username} non è ancora registrato in questo gruppo.")
+            recipient_id = prior["user_id"]
+            if recipient_id == sender_id:
+                raise InvalidTransfer("Non puoi inviare ArioCoin a te stesso.")
+            sender = self._user_row(chat_id, sender_id)
+            recipient = self._user_row(chat_id, recipient_id)
+            if not sender or not recipient:
+                raise UnknownUser("Entrambi gli utenti devono aver scritto almeno un messaggio nel gruppo.")
+            out_key = f"transfer:{chat_id}:{event_key}:out"
+            existing = self._connection.execute(
+                "SELECT 1 FROM transactions WHERE event_key = ?", (out_key,)
+            ).fetchone()
+            if existing:
+                return {"recipient": self._user_dict(recipient), "amount": amount, "duplicate": True}
+            if sender["balance"] < amount:
+                raise InsufficientFunds("Non hai abbastanza ArioCoin per questo invio.")
+            day_text = local_time.date().isoformat()
+            self._connection.execute(
+                "UPDATE users SET balance = balance - ? WHERE chat_id = ? AND user_id = ?",
+                (amount, chat_id, sender_id),
+            )
+            self._connection.execute(
+                "UPDATE users SET balance = balance + ? WHERE chat_id = ? AND user_id = ?",
+                (amount, chat_id, recipient_id),
+            )
+            self._connection.executemany(
+                """INSERT INTO transactions
+                   (chat_id, user_id, kind, amount, day, event_key, reference, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    (chat_id, sender_id, "transfer_out", -amount, day_text, out_key, str(recipient_id), local_time.isoformat()),
+                    (chat_id, recipient_id, "transfer_in", amount, day_text, f"transfer:{chat_id}:{event_key}:in", str(sender_id), local_time.isoformat()),
+                ),
+            )
+            updated_recipient = self._user_row(chat_id, recipient_id)
+            return {"recipient": self._user_dict(updated_recipient), "amount": amount, "duplicate": False}
+
+    def _daily_ranking(self, connection: sqlite3.Connection, chat_id: int, day_text: str) -> list[dict]:
+        rows = connection.execute(
+            """SELECT u.user_id, u.username, u.display_name, SUM(t.amount) AS coins
+               FROM transactions t JOIN users u
+                 ON u.chat_id = t.chat_id AND u.user_id = t.user_id
+               WHERE t.chat_id = ? AND t.day = ? AND t.kind = 'reaction'
+               GROUP BY u.user_id, u.username, u.display_name
+               HAVING SUM(t.amount) > 0
+               ORDER BY coins DESC, u.display_name COLLATE NOCASE, u.user_id""",
+            (chat_id, day_text),
+        ).fetchall()
+        return [
+            {
+                "user_id": row["user_id"],
+                "username": row["username"],
+                "display_name": row["display_name"],
+                "coins": row["coins"],
+            }
+            for row in rows
+        ]
+
+    def daily_ranking(self, chat_id: int, day: date | datetime | str) -> list[dict]:
+        with self._lock:
+            return self._daily_ranking(self._connection, chat_id, self._day_text(day))
+
+    def close_day(
+        self, chat_id: int, day: date | datetime | str, at: datetime | None = None
+    ) -> list[dict]:
+        day_text = self._day_text(day)
+        closed_at = self._local_datetime(at).isoformat()
+        with self._lock, self._connection:
+            self._ensure_group(self._connection, chat_id)
+            row = self._connection.execute(
+                "SELECT ranking_json FROM daily_closures WHERE chat_id = ? AND day = ?",
+                (chat_id, day_text),
+            ).fetchone()
+            if row:
+                return json.loads(row["ranking_json"])
+            ranking = self._daily_ranking(self._connection, chat_id, day_text)
+            self._connection.execute(
+                """INSERT INTO daily_closures(chat_id, day, ranking_json, closed_at)
+                   VALUES (?, ?, ?, ?)""",
+                (chat_id, day_text, json.dumps(ranking, ensure_ascii=False), closed_at),
+            )
+            return ranking
+
+    def close_pending_days(self, chat_id: int, today: date | datetime) -> list[tuple[str, list[dict]]]:
+        today_value = self._local_datetime(today).date() if isinstance(today, datetime) else today
+        last_day = min(today_value - timedelta(days=1), date(self.game_year, 12, 23))
+        first_day = date(self.game_year, 1, 1)
+        with self._lock:
+            group = self._connection.execute(
+                "SELECT tracking_start_day FROM groups WHERE chat_id = ?", (chat_id,)
+            ).fetchone()
+        if group and group["tracking_start_day"]:
+            first_day = max(first_day, date.fromisoformat(group["tracking_start_day"]))
+        if last_day < first_day:
+            return []
+        with self._lock:
+            closed = {
+                row["day"]
+                for row in self._connection.execute(
+                    "SELECT day FROM daily_closures WHERE chat_id = ?", (chat_id,)
+                ).fetchall()
+            }
+        results = []
+        day_value = first_day
+        while day_value <= last_day:
+            day_text = day_value.isoformat()
+            if day_text not in closed:
+                results.append((day_text, self.close_day(chat_id, day_value)))
+            day_value += timedelta(days=1)
+        return results
+
+    def group_chat_ids(self) -> list[int]:
+        with self._lock:
+            return [row["chat_id"] for row in self._connection.execute("SELECT chat_id FROM groups")]
+
+    def _final_ranking(self, connection: sqlite3.Connection, chat_id: int) -> list[dict]:
+        rows = connection.execute(
+            """SELECT user_id, username, display_name, balance
+               FROM users WHERE chat_id = ?
+               ORDER BY balance DESC, display_name COLLATE NOCASE, user_id""",
+            (chat_id,),
+        ).fetchall()
+        return [self._user_dict(row) for row in rows]
+
+    def final_ranking(self, chat_id: int) -> list[dict]:
+        with self._lock:
+            return self._final_ranking(self._connection, chat_id)
+
+    def finalize_game(self, chat_id: int, at: datetime | None = None) -> dict:
+        finished_at = self._local_datetime(at).isoformat()
+        with self._lock, self._connection:
+            existing = self._connection.execute(
+                "SELECT ranking_json FROM final_results WHERE chat_id = ?", (chat_id,)
+            ).fetchone()
+            if existing:
+                ranking = json.loads(existing["ranking_json"])
+            else:
+                ranking = self._final_ranking(self._connection, chat_id)
+                self._connection.execute(
+                    "INSERT INTO final_results(chat_id, ranking_json, finished_at) VALUES (?, ?, ?)",
+                    (chat_id, json.dumps(ranking, ensure_ascii=False), finished_at),
+                )
+        winner_balance = ranking[0]["balance"] if ranking else None
+        winners = [user for user in ranking if user["balance"] == winner_balance] if ranking else []
+        return {"ranking": ranking, "winners": winners, "winning_balance": winner_balance}

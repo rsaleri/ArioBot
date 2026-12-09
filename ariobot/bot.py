@@ -1,0 +1,243 @@
+"""Telegram handlers and scheduling for the ArioCoin game."""
+
+from __future__ import annotations
+
+import logging
+import os
+from datetime import date, datetime, time, timedelta
+from zoneinfo import ZoneInfo
+
+from telegram import Update
+from telegram.ext import (
+    Application,
+    CommandHandler,
+    ContextTypes,
+    MessageHandler,
+    MessageReactionHandler,
+    filters,
+)
+
+from .game import GameError, GameStore, InactiveGame, InsufficientFunds, InvalidTransfer, UnknownUser
+
+LOGGER = logging.getLogger(__name__)
+
+
+HELP_TEXT = (
+    "🎮 *ArioCoin: regole del gioco*\n\n"
+    "Ogni partecipante parte con 50 ArioCoin. Ogni reaction segreta del giorno ricevuta "
+    "su un tuo messaggio ti assegna 1 ArioCoin; se viene rimossa, il relativo punto viene stornato.\n"
+    "La reaction cambia ogni giorno: chiedi un indizio con /indizio. La classifica del giorno "
+    "viene chiusa a mezzanotte.\n\n"
+    "Usa /invia @nomeutente numero per trasferire monete a un partecipante registrato, "
+    "/classifica per vedere i saldi e /help per queste regole. Il gioco termina il 24 dicembre "
+    "alle 00:00: vince chi ha più ArioCoin."
+)
+
+
+def _store(context: ContextTypes.DEFAULT_TYPE) -> GameStore:
+    return context.application.bot_data["game_store"]
+
+
+def _is_group(update: Update) -> bool:
+    return bool(update.effective_chat and update.effective_chat.type in ("group", "supergroup"))
+
+
+def _display_name(user) -> str:
+    return " ".join(part for part in (user.first_name, user.last_name) if part) or user.username or str(user.id)
+
+
+def _format_daily(ranking: list[dict], day_text: str) -> str:
+    if not ranking:
+        return f"🏁 Classifica del {day_text}: oggi nessuno ha ottenuto punti."
+    lines = [f"🏁 *Classifica del {day_text}*"]
+    for position, user in enumerate(ranking, start=1):
+        name = f"@{user['username']}" if user["username"] else user["display_name"]
+        lines.append(f"{position}. {name} — {user['coins']} ArioCoin guadagnati")
+    return "\n".join(lines)
+
+
+def _format_final(result: dict) -> str:
+    if not result["winners"]:
+        return "🏆 Il gioco è terminato senza partecipanti registrati."
+    names = ", ".join(
+        f"@{user['username']}" if user["username"] else user["display_name"]
+        for user in result["winners"]
+    )
+    text = f"🏆 *Il gioco è terminato!* Vince {names} con {result['winning_balance']} ArioCoin."
+    if len(result["winners"]) > 1:
+        text = f"🏆 *Il gioco è terminato!* Pareggio: {names}, con {result['winning_balance']} ArioCoin."
+    return text
+
+
+async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if _is_group(update):
+        await update.effective_message.reply_text(HELP_TEXT, parse_mode="Markdown")
+
+
+async def hint_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not _is_group(update):
+        return
+    store = _store(context)
+    now = datetime.now(store.timezone)
+    if not store.is_game_active(now):
+        await update.effective_message.reply_text("Il gioco non è attivo.")
+        return
+    hint = store.get_hint(update.effective_chat.id, now.date())
+    await update.effective_message.reply_text(f"🕵️ Indizio di oggi: {hint}")
+
+
+async def transfer_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not _is_group(update):
+        return
+    actor = update.effective_user
+    if not actor:
+        return
+    if len(context.args) != 2 or not context.args[1].isdigit():
+        await update.effective_message.reply_text("Uso: /invia @nomeutente numero_di_ArioCoin")
+        return
+    store = _store(context)
+    try:
+        result = store.transfer(
+            update.effective_chat.id,
+            actor.id,
+            context.args[0],
+            int(context.args[1]),
+            at=datetime.now(store.timezone),
+            event_key=str(update.update_id),
+        )
+    except (GameError, InactiveGame, InsufficientFunds, InvalidTransfer, UnknownUser) as error:
+        await update.effective_message.reply_text(str(error))
+        return
+    recipient = result["recipient"]
+    name = f"@{recipient['username']}" if recipient["username"] else recipient["display_name"]
+    await update.effective_message.reply_text(
+        f"✅ Inviati {result['amount']} ArioCoin a {name}. Saldo destinatario: {recipient['balance']}.",
+    )
+
+
+async def leaderboard_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not _is_group(update):
+        return
+    ranking = _store(context).final_ranking(update.effective_chat.id)
+    if not ranking:
+        await update.effective_message.reply_text("La classifica è ancora vuota.")
+        return
+    lines = ["💰 *Classifica ArioCoin*"]
+    for position, user in enumerate(ranking, start=1):
+        name = f"@{user['username']}" if user["username"] else user["display_name"]
+        lines.append(f"{position}. {name} — {user['balance']} ArioCoin")
+    await update.effective_message.reply_text("\n".join(lines), parse_mode="Markdown")
+
+
+async def capture_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    message = update.effective_message
+    user = update.effective_user
+    chat = update.effective_chat
+    if not message or not user or not chat or chat.type not in ("group", "supergroup"):
+        return
+    store = _store(context)
+    store.record_message(
+        chat.id,
+        message.message_id,
+        user.id,
+        user.username,
+        _display_name(user),
+        message.date,
+    )
+
+
+def _reaction_key(reaction) -> str:
+    emoji = getattr(reaction, "emoji", None)
+    if emoji:
+        return emoji
+    custom_id = getattr(reaction, "custom_emoji_id", None)
+    return f"custom:{custom_id}" if custom_id else ""
+
+
+async def reaction_update(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    reaction_update = update.message_reaction
+    if not reaction_update or reaction_update.chat.type not in ("group", "supergroup"):
+        return
+    store = _store(context)
+    local_time = reaction_update.date.astimezone(store.timezone)
+    store.process_reaction_update(
+        chat_id=reaction_update.chat.id,
+        message_id=reaction_update.message_id,
+        day=local_time.date(),
+        old_reactions=(_reaction_key(item) for item in reaction_update.old_reaction),
+        new_reactions=(_reaction_key(item) for item in reaction_update.new_reaction),
+        event_key=str(update.update_id),
+        at=local_time,
+    )
+
+
+async def _close_and_publish(application: Application, store: GameStore, day: date) -> None:
+    for chat_id in store.group_chat_ids():
+        ranking = store.close_day(chat_id, day)
+        await application.bot.send_message(chat_id, _format_daily(ranking, day.isoformat()), parse_mode="Markdown")
+
+
+async def midnight_job(context: ContextTypes.DEFAULT_TYPE) -> None:
+    store = _store(context)
+    now = datetime.now(store.timezone)
+    previous_day = now.date() - timedelta(days=1)
+    if date(store.game_year, 1, 1) <= previous_day < date(store.game_year, 12, 24):
+        await _close_and_publish(context.application, store, previous_day)
+    if now.date() >= date(store.game_year, 12, 24):
+        for chat_id in store.group_chat_ids():
+            result = store.finalize_game(chat_id, now)
+            await context.application.bot.send_message(chat_id, _format_final(result), parse_mode="Markdown")
+
+
+async def _recover_missed_days(application: Application, store: GameStore) -> None:
+    now = datetime.now(store.timezone)
+    for chat_id in store.group_chat_ids():
+        for day_text, ranking in store.close_pending_days(chat_id, now.date()):
+            await application.bot.send_message(
+                chat_id,
+                _format_daily(ranking, day_text),
+                parse_mode="Markdown",
+            )
+    if now.date() >= date(store.game_year, 12, 24):
+        for chat_id in store.group_chat_ids():
+            result = store.finalize_game(chat_id, now)
+            await application.bot.send_message(chat_id, _format_final(result), parse_mode="Markdown")
+
+
+def build_application(token: str, store: GameStore) -> Application:
+    application = Application.builder().token(token).build()
+    application.bot_data["game_store"] = store
+    application.add_handler(CommandHandler("help", help_command))
+    application.add_handler(CommandHandler("indizio", hint_command))
+    application.add_handler(CommandHandler("invia", transfer_command))
+    application.add_handler(CommandHandler("classifica", leaderboard_command))
+    application.add_handler(MessageHandler(filters.ALL, capture_message), group=1)
+    application.add_handler(MessageReactionHandler(reaction_update))
+    application.post_init = _recover_missed_days
+    zone = ZoneInfo(store.timezone.key)
+    application.job_queue.run_daily(
+        midnight_job,
+        time=time(hour=0, minute=0, tzinfo=zone),
+        name="daily-game-close",
+    )
+    return application
+
+
+def main() -> None:
+    logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"))
+    token = os.getenv("TELEGRAM_BOT_TOKEN")
+    if not token:
+        raise SystemExit("Configura TELEGRAM_BOT_TOKEN prima di avviare il bot.")
+    database = os.getenv("ARIOBOT_DATABASE", "ariobot.sqlite3")
+    timezone_name = os.getenv("ARIOBOT_TIMEZONE", "Europe/Rome")
+    game_year = int(os.getenv("ARIOBOT_GAME_YEAR", str(datetime.now(ZoneInfo(timezone_name)).year)))
+    store = GameStore(database, timezone_name=timezone_name, game_year=game_year)
+    try:
+        application = build_application(token, store)
+        application.run_polling(allowed_updates=Update.ALL_TYPES)
+    finally:
+        store.close()
+
+
+if __name__ == "__main__":
+    main()

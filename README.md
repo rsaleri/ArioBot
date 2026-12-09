@@ -1,1 +1,50 @@
 # ArioBot
+
+Bot Telegram per un gioco di gruppo a punti con valuta virtuale ArioCoin.
+
+## Installazione e avvio
+
+Richiede Python 3.10 o successivo. Installa le dipendenze e avvia il bot:
+
+```bash
+python -m pip install -r requirements.txt
+export TELEGRAM_BOT_TOKEN="token-del-bot"
+python -m ariobot
+```
+
+Configurazione facoltativa:
+
+- `ARIOBOT_DATABASE`: percorso SQLite (predefinito `ariobot.sqlite3`).
+- `ARIOBOT_TIMEZONE`: fuso orario della stagione (predefinito `Europe/Rome`).
+- `ARIOBOT_GAME_YEAR`: anno della stagione; per impostazione predefinita è l'anno corrente nel fuso selezionato.
+- `LOG_LEVEL`: livello dei log Python (predefinito `INFO`).
+
+La stagione va dal 1 gennaio alle 00:00 fino al 24 dicembre alle 00:00, ora locale. Il bot chiude la classifica del giorno precedente a mezzanotte, memorizza ogni chiusura e recupera le chiusure saltate dopo un riavvio. Alla scadenza salva la classifica finale e annuncia il vincitore; in caso di parità annuncia i vincitori ex aequo.
+
+## Configurazione Telegram
+
+1. Crea il bot tramite BotFather e configura `TELEGRAM_BOT_TOKEN`.
+2. Disattiva la modalità privacy del bot in BotFather (`/setprivacy` → `Disable`), altrimenti Telegram non gli consegna tutti i messaggi del gruppo.
+3. Aggiungilo al gruppo come amministratore: Telegram richiede privilegi da amministratore per consegnare gli aggiornamenti sulle reaction di gruppo. Il bot richiede gli aggiornamenti `message_reaction` e registra la modifica solo se conosce già il messaggio originale.
+
+Gli aggiornamenti delle reaction non sono retroattivi: messaggi precedenti all'avvio o non ricevuti dal bot non possono essere attribuiti. Le reaction anonime sono attribuite al messaggio reagito, non al partecipante che ha reagito.
+
+## Regole e comandi
+
+- Ogni utente viene inizializzato con 50 ArioCoin quando il bot registra il suo primo messaggio nel gruppo.
+- Il testo, le didascalie e i media dei messaggi non vengono salvati. SQLite conserva solo ID del gruppo e del messaggio, autore, data, profilo Telegram minimo, saldi, segreti del giorno e transazioni.
+- Una reaction segreta del giorno aggiunta a un messaggio vale 1 ArioCoin per l'autore; se viene rimossa, il punto viene stornato. La reaction del giorno non si ripete in due giorni consecutivi nello stesso gruppo.
+- `/indizio`: riceve l'indovinello del giorno senza rivelare la reaction.
+- `/invia @nomeutente numero`: trasferisce ArioCoin a un utente già registrato nel gruppo. Sono ammessi solo importi positivi e il mittente deve avere un saldo sufficiente.
+- `/classifica`: mostra i saldi correnti.
+- `/help`: mostra le regole del gioco.
+
+La valuta è virtuale e non ha valore monetario. Gli username possono cambiare; un partecipante senza username è mostrato con il nome Telegram e non può essere destinatario del comando `/invia`.
+
+## Test
+
+Esegui i test del motore SQLite, senza token o connessione Telegram:
+
+```bash
+python -m unittest discover -s tests -v
+```
