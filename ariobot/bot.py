@@ -285,7 +285,7 @@ async def transfer_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -
                 sender_id,
                 replied_message.sender_chat.id,
             )
-            await message.reply_text("Il destinatario deve essere un utente Telegram, non una chat.")
+            await message.reply_text("Il destinatario deve essere un utente, non una chat, mongoloide!")
             return
         recipient_user = replied_message.from_user
         recipient_id = (
@@ -314,7 +314,7 @@ async def transfer_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             recipient_log,
             amount,
         )
-        await message.reply_text("ID utente e importo devono essere interi positivi entro il limite SQLite.")
+        await message.reply_text("Seeeeeeeee vabbé... È arrivato il capo dei negri è arrivato...")
         return
     LOGGER.info(
         "transfer parsed update_id=%s chat_id=%s sender_id=%s recipient_source=%s recipient=%s amount=%s",
@@ -402,7 +402,7 @@ async def leaderboard_command(update: Update, context: ContextTypes.DEFAULT_TYPE
         return
     ranking = store.final_ranking(update.effective_chat.id)
     if not ranking:
-        await update.effective_message.reply_text("La classifica è ancora vuota.")
+        await update.effective_message.reply_text("Non c'è un cazzo da vedere, circolare! Negro!")
         return
     lines = ["💰 <b>Classifica ArioCoin</b>"]
     for position, user in enumerate(ranking, start=1):
