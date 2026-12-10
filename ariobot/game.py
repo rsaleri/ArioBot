@@ -31,6 +31,8 @@ DEFAULT_REACTIONS = (
     ("🤔", "Is it bait or just plain stupid?"),
     ("🥶", "L'Europa secondo la Russia da 4 anni a questa parte."),
     ("🎉", "È quello che si usa quando in Russia esplode qualcosa."),
+    ("🍾", "Sboccia e squirta 🎶 Squirta e sboccia 🎶"),
+    ("🎄", "PAIGE NO!"),
 )
 
 
