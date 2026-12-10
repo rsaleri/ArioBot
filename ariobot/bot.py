@@ -175,12 +175,19 @@ async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
         if not actor:
             return
         try:
-            member = await context.bot.get_chat_member(chat.id, actor.id)
-        except TelegramError:
-            LOGGER.warning("Unable to verify administrator status for chat %s", chat.id)
-            await message.reply_text("Negro, chi cazzo sei che non ti conosco?")
+            administrators = await context.bot.get_chat_administrators(chat.id)
+        except TelegramError as error:
+            LOGGER.warning(
+                "Unable to verify administrator status for chat %s: %s",
+                chat.id,
+                error,
+            )
+            await message.reply_text(
+                "Non riesco a verificare i privilegi di amministratore con Telegram. "
+                "Negro, chi cazzo sei?!?."
+            )
             return
-        if member.status not in ("administrator", "creator", "owner"):
+        if not any(administrator.user.id == actor.id for administrator in administrators):
             await message.reply_text("❌ Solo i master nigga del gruppo possono avviare il gioco, torna a miscelare molotov con latte di suocera.")
             return
 
