@@ -239,14 +239,16 @@ async def transfer_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             chat_id,
             message.sender_chat.id,
         )
-        await message.reply_text("Il comando deve essere inviato da un utente Telegram, non a nome di una chat.")
+        await message.reply_text("Oh, scemopagliaccio, questo è un gioco a cui partecipano gli utenti, non le chat! Ma guarda te 'sti negri...")
         return
     if not actor:
         LOGGER.info("transfer rejected update_id=%s chat_id=%s reason=missing_sender", update_id, chat_id)
         return
     usage = (
-        "Uso: /invia @username numero_di_ArioCoin (o senza @), "
-        "menziona il nome, usa un ID oppure rispondi a un messaggio con /invia numero_di_ArioCoin."
+        "Allora lelo, ora te lo rispiego piano piano per venire incontro alle tue facoltà mentali.\n"
+        "Il comando è: /invia @username (con o senza @, dipende se il destinatario ce l'ha) numero_di_ArioCoin_da_inviare\n"
+        "Oppure rispondi a un suo messaggio con /invia numero_di_ArioCoin_da_inviare senza dover specificare il nome.\n"
+        "Ce la facciamo o ti serve un PowerPoint?"
     )
     recipient_log = None
     if len(context.args) >= 2:
