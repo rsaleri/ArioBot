@@ -16,6 +16,7 @@ from zoneinfo import ZoneInfo
 
 
 LOGGER = logging.getLogger(__name__)
+_SQLITE_INTEGER_MAX = (1 << 63) - 1
 
 
 DEFAULT_REACTIONS = (
@@ -42,6 +43,10 @@ class InactiveGame(GameError):
 
 class UnknownUser(GameError):
     """Raised when a Telegram user or username is not known in this group."""
+
+
+class AmbiguousUser(GameError):
+    """Raised when a username matches multiple users in this group."""
 
 
 class InsufficientFunds(GameError):
@@ -496,28 +501,57 @@ class GameStore:
         self,
         chat_id: int,
         sender_id: int,
-        recipient_username: str,
+        recipient_id: int | str,
         amount: int,
         at: datetime | None = None,
         event_key: str | None = None,
     ) -> dict:
-        if amount <= 0:
+        if (
+            not isinstance(amount, int)
+            or isinstance(amount, bool)
+            or amount <= 0
+            or amount > _SQLITE_INTEGER_MAX
+        ):
             raise InvalidTransfer("Oh, ma sai come funzionano i numeri?")
+        recipient_username = None
+        if isinstance(recipient_id, int) and not isinstance(recipient_id, bool):
+            if recipient_id <= 0 or recipient_id > _SQLITE_INTEGER_MAX:
+                raise InvalidTransfer("Indica un ID Telegram valido per il destinatario.")
+        elif isinstance(recipient_id, str):
+            recipient_username = recipient_id.removeprefix("@").strip()
+            if not recipient_username:
+                raise InvalidTransfer("Indica uno username o un ID Telegram valido per il destinatario.")
+        else:
+            raise InvalidTransfer("Indica uno username o un ID Telegram valido per il destinatario.")
         if not self.is_group_active(chat_id, at):
             raise InactiveGame("Cazzo vuoi, negro?")
-        username = recipient_username.lstrip("@").strip()
-        if not username:
-            raise InvalidTransfer("Indica il nome utente del destinatario.")
         event_key = event_key or str(uuid.uuid4())
         local_time = self._local_datetime(at)
         with self._lock, self._connection:
-            prior = self._connection.execute(
-                "SELECT user_id FROM users WHERE chat_id = ? AND username = ? COLLATE NOCASE",
-                (chat_id, username),
-            ).fetchone()
-            if not prior:
-                raise UnknownUser(f"@{username} non è ancora sufficientemente negro.")
-            recipient_id = prior["user_id"]
+            if recipient_username is not None:
+                matches = self._connection.execute(
+                    "SELECT user_id FROM users WHERE chat_id = ? AND username = ? COLLATE NOCASE",
+                    (chat_id, recipient_username),
+                ).fetchall()
+                if not matches:
+                    raise UnknownUser(
+                        f"@{recipient_username} non è ancora registrato in questo gruppo."
+                    )
+                if len(matches) > 1:
+                    raise AmbiguousUser(
+                        f"@{recipient_username} corrisponde a più partecipanti: usa una risposta o l'ID Telegram."
+                    )
+                recipient_id = matches[0]["user_id"]
+            else:
+                prior = self._connection.execute(
+                    "SELECT user_id FROM users WHERE chat_id = ? AND user_id = ?",
+                    (chat_id, recipient_id),
+                ).fetchone()
+                if not prior:
+                    raise UnknownUser(
+                        f"L'utente con ID Telegram {recipient_id} non è ancora registrato in questo gruppo."
+                    )
+                recipient_id = prior["user_id"]
             if recipient_id == sender_id:
                 raise InvalidTransfer("Ma stai bene? Devo iniziare a trattenere una commissione?")
             sender = self._user_row(chat_id, sender_id)
@@ -532,6 +566,8 @@ class GameStore:
                 return {"recipient": self._user_dict(recipient), "amount": amount, "duplicate": True}
             if sender["balance"] < amount:
                 raise InsufficientFunds("Negro, sei povero! Non hai abbastanza ArioCoin per questo invio.")
+            if recipient["balance"] > _SQLITE_INTEGER_MAX - amount:
+                raise InvalidTransfer("Il saldo del destinatario supererebbe il limite degli interi SQLite.")
             day_text = local_time.date().isoformat()
             self._connection.execute(
                 "UPDATE users SET balance = balance - ? WHERE chat_id = ? AND user_id = ?",

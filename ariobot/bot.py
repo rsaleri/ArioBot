@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import os
 from datetime import date, datetime, time, timedelta
+from html import escape
 from zoneinfo import ZoneInfo
 
 from telegram import Update
@@ -21,6 +22,7 @@ from telegram.ext import (
 from .game import GameError, GameStore, InactiveGame, InsufficientFunds, InvalidTransfer, UnknownUser
 
 LOGGER = logging.getLogger(__name__)
+_SQLITE_INTEGER_MAX = (1 << 63) - 1
 
 
 HELP_TEXT = (
@@ -30,8 +32,10 @@ HELP_TEXT = (
     "su un tuo messaggio ti assegna 1 ArioCoin; se viene rimossa, il relativo punto viene stornato.\n"
     "La reaction cambia ogni giorno: chiedi un indizio con /indizio. La classifica del giorno "
     "viene chiusa a mezzanotte.\n\n"
-    "Usa /invia @nomeutente numero per trasferire monete a un partecipante registrato, "
-    "/classifica per vedere i saldi e /help per queste regole. Il gioco termina alla mezzanotte "
+    "Usa /invia @username numero (anche senza @), menziona il nome del partecipante, "
+    "oppure usa il suo ID o rispondi a un messaggio con /invia numero. "
+    "/classifica mostra saldi e username o nomi cliccabili; gli ID non sono mostrati. "
+    "usa /help per queste regole. Il gioco termina alla mezzanotte "
     "tra il 24 e il 25 dicembre: vince chi ha più ArioCoin."
 )
 
@@ -46,6 +50,64 @@ def _is_group(update: Update) -> bool:
 
 def _display_name(user) -> str:
     return " ".join(part for part in (user.first_name, user.last_name) if part) or user.username or str(user.id)
+
+
+def _parse_positive_sqlite_integer(value: str) -> int | None:
+    if not value.isascii() or not value.isdecimal():
+        return None
+    try:
+        number = int(value)
+    except ValueError:
+        return None
+    return number if 0 < number <= _SQLITE_INTEGER_MAX else None
+
+
+def _parse_transfer_target(value: str) -> int | str | None:
+    recipient_id = _parse_positive_sqlite_integer(value)
+    if recipient_id is not None:
+        return recipient_id
+    if value.isascii() and value.isdecimal():
+        return None
+    username = value[1:] if value.startswith("@") else value
+    if (
+        not username
+        or not username.isascii()
+        or not username[0].isalpha()
+        or not all(character.isalnum() or character == "_" for character in username)
+    ):
+        return None
+    return username
+
+
+def _text_mention_recipient_id(message, amount: str) -> tuple[bool, int | None]:
+    text = getattr(message, "text", None)
+    entities = getattr(message, "entities", None) or []
+    if not text:
+        return False, None
+    stripped_text = text.rstrip()
+    if not stripped_text.endswith(amount):
+        return False, None
+    amount_start = len(stripped_text[: -len(amount)].encode("utf-16-le")) // 2
+    command = next((entity for entity in entities if entity.type == "bot_command"), None)
+    if command:
+        command_end = command.offset + command.length
+    else:
+        command_text = text.split(maxsplit=1)[0]
+        command_end = len(command_text.encode("utf-16-le")) // 2
+    mentions = [
+        entity
+        for entity in entities
+        if entity.type == "text_mention"
+        and entity.offset >= command_end
+        and entity.offset + entity.length <= amount_start
+    ]
+    if not mentions:
+        return False, None
+    if len(mentions) != 1:
+        return True, None
+    user = getattr(mentions[0], "user", None)
+    user_id = _parse_positive_sqlite_integer(str(user.id)) if user else None
+    return True, user_id
 
 
 def _format_daily(ranking: list[dict], day_text: str) -> str:
@@ -142,29 +204,65 @@ async def hint_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
 async def transfer_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not _is_group(update):
         return
+    message = update.effective_message
+    if not message:
+        return
+    if message.sender_chat:
+        await message.reply_text("Il comando deve essere inviato da un utente Telegram, non a nome di una chat.")
+        return
     actor = update.effective_user
     if not actor:
         return
-    if len(context.args) != 2 or not context.args[1].isdigit():
-        await update.effective_message.reply_text("Uso: /invia @nomeutente numero_di_ArioCoin")
+    usage = (
+        "Uso: /invia @username numero_di_ArioCoin (o senza @), "
+        "menziona il nome, usa un ID oppure rispondi a un messaggio con /invia numero_di_ArioCoin."
+    )
+    if len(context.args) >= 2:
+        amount = _parse_positive_sqlite_integer(context.args[-1])
+        is_text_mention, mentioned_id = _text_mention_recipient_id(message, context.args[-1])
+        if is_text_mention:
+            recipient_id = mentioned_id
+        elif len(context.args) == 2:
+            recipient_id = _parse_transfer_target(context.args[0])
+        else:
+            recipient_id = None
+    elif len(context.args) == 1:
+        replied_message = message.reply_to_message
+        if not replied_message:
+            await message.reply_text(usage)
+            return
+        if replied_message.sender_chat:
+            await message.reply_text("Il destinatario deve essere un utente Telegram, non una chat.")
+            return
+        recipient_user = replied_message.from_user
+        recipient_id = (
+            _parse_positive_sqlite_integer(str(recipient_user.id)) if recipient_user else None
+        )
+        amount = _parse_positive_sqlite_integer(context.args[0])
+    else:
+        await message.reply_text(usage)
+        return
+    if recipient_id is None or amount is None:
+        await message.reply_text("ID utente e importo devono essere interi positivi entro il limite SQLite.")
         return
     store = _store(context)
     try:
         result = store.transfer(
             update.effective_chat.id,
             actor.id,
-            context.args[0],
-            int(context.args[1]),
+            recipient_id,
+            amount,
             at=datetime.now(store.timezone),
             event_key=str(update.update_id),
         )
     except (GameError, InactiveGame, InsufficientFunds, InvalidTransfer, UnknownUser) as error:
-        await update.effective_message.reply_text(str(error))
+        await message.reply_text(str(error))
         return
     recipient = result["recipient"]
     name = f"@{recipient['username']}" if recipient["username"] else recipient["display_name"]
     await update.effective_message.reply_text(
-        f"✅ Inviati {result['amount']} ArioCoin a {name}. Saldo destinatario: {recipient['balance']}.",
+        f"✅ Inviati {result['amount']} ArioCoin a {name} (ID: {recipient['user_id']}). "
+        f"Saldo destinatario: {recipient['balance']}.",
     )
 
 
@@ -181,11 +279,17 @@ async def leaderboard_command(update: Update, context: ContextTypes.DEFAULT_TYPE
     if not ranking:
         await update.effective_message.reply_text("La classifica è ancora vuota.")
         return
-    lines = ["💰 *Classifica ArioCoin*"]
+    lines = ["💰 <b>Classifica ArioCoin</b>"]
     for position, user in enumerate(ranking, start=1):
-        name = f"@{user['username']}" if user["username"] else user["display_name"]
+        if user["username"]:
+            name = f"@{escape(user['username'])}"
+        else:
+            name = (
+                f'<a href="tg://user?id={user["user_id"]}">'
+                f'{escape(user["display_name"])}</a>'
+            )
         lines.append(f"{position}. {name} — {user['balance']} ArioCoin")
-    await update.effective_message.reply_text("\n".join(lines), parse_mode="Markdown")
+    await update.effective_message.reply_text("\n".join(lines), parse_mode="HTML")
 
 
 async def capture_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:

@@ -6,6 +6,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from ariobot.game import (
+    AmbiguousUser,
     GameStore,
     InactiveGame,
     InsufficientFunds,
@@ -46,7 +47,7 @@ class GameStoreTests(unittest.TestCase):
             self.assertFalse(store.is_group_started(-101))
             self.assertIsNone(store.user(-101, 11))
             with self.assertRaises(InactiveGame):
-                store.transfer(-101, 11, "nobody", 1, at=self.now)
+                store.transfer(-101, 11, 12, 1, at=self.now)
 
             self.assertTrue(store.start_game(-101, self.now))
             self.assertFalse(store.start_game(-101, self.now + timedelta(minutes=1)))
@@ -212,20 +213,59 @@ class GameStoreTests(unittest.TestCase):
         self.assertFalse(any("transaction committed" in entry for entry in logs.output))
         self.assertEqual(self.store.user(-100, 10)["balance"], 50)
 
-    def test_transfer_success_and_invalid_cases(self):
-        result = self.store.transfer(-100, 10, "@bob", 12, at=self.now, event_key="transfer1")
+    def test_transfer_by_user_id_supports_recipients_without_username(self):
+        self.store.record_message(-100, 3, 30, None, "No Username", self.now)
+        result = self.store.transfer(-100, 10, 30, 12, at=self.now, event_key="transfer1")
+        self.assertEqual(result["recipient"]["user_id"], 30)
         self.assertEqual(result["recipient"]["balance"], 62)
         self.assertEqual(self.store.user(-100, 10)["balance"], 38)
-        duplicate = self.store.transfer(-100, 10, "bob", 12, at=self.now, event_key="transfer1")
+        duplicate = self.store.transfer(-100, 10, 30, 12, at=self.now, event_key="transfer1")
         self.assertTrue(duplicate["duplicate"])
         with self.assertRaises(InsufficientFunds):
-            self.store.transfer(-100, 10, "bob", 100, at=self.now)
+            self.store.transfer(-100, 10, 30, 100, at=self.now)
         with self.assertRaises(InvalidTransfer):
-            self.store.transfer(-100, 10, "bob", 0, at=self.now)
+            self.store.transfer(-100, 10, 30, 0, at=self.now)
+        with self.assertRaises(InvalidTransfer):
+            self.store.transfer(-100, 10, 30, 2**63, at=self.now)
+        with self.assertRaises(InvalidTransfer):
+            self.store.transfer(-100, 10, 2**63, 1, at=self.now)
+        with self.assertRaises(InvalidTransfer):
+            self.store.transfer(-100, 10, 0, 1, at=self.now)
+
+        self.store.start_game(-200, self.now)
+        self.store.record_message(-200, 1, 40, "other", "Other Group User", self.now)
         with self.assertRaises(UnknownUser):
-            self.store.transfer(-100, 10, "nobody", 1, at=self.now)
+            self.store.transfer(-100, 10, 40, 1, at=self.now)
         with self.assertRaises(InvalidTransfer):
-            self.store.transfer(-100, 10, "alice", 1, at=self.now)
+            self.store.transfer(-100, 10, 10, 1, at=self.now)
+        self.store._connection.execute(
+            "UPDATE users SET balance = ? WHERE chat_id = ? AND user_id = ?",
+            (2**63 - 1, -100, 30),
+        )
+        with self.assertRaises(InvalidTransfer):
+            self.store.transfer(-100, 10, 30, 1, at=self.now)
+
+    def test_transfer_by_username_is_case_insensitive_and_group_scoped(self):
+        result = self.store.transfer(-100, 10, "@BoB", 3, at=self.now)
+
+        self.assertEqual(result["recipient"]["user_id"], 20)
+        self.assertEqual(result["recipient"]["balance"], 53)
+        self.store.start_game(-200, self.now)
+        self.store.record_message(-200, 1, 30, "onlythere", "Other Group User", self.now)
+        with self.assertRaises(UnknownUser):
+            self.store.transfer(-100, 10, "onlythere", 1, at=self.now)
+
+    def test_transfer_by_username_uses_latest_username_and_rejects_ambiguity(self):
+        self.store.record_message(-100, 3, 20, "newbob", "Bob Updated", self.now)
+
+        with self.assertRaises(UnknownUser):
+            self.store.transfer(-100, 10, "bob", 1, at=self.now)
+        result = self.store.transfer(-100, 10, "NEWBOB", 2, at=self.now)
+        self.assertEqual(result["recipient"]["user_id"], 20)
+
+        self.store.record_message(-100, 4, 30, "newbob", "Another Bob", self.now)
+        with self.assertRaises(AmbiguousUser):
+            self.store.transfer(-100, 10, "newbob", 1, at=self.now)
 
     def test_daily_ranking_uses_net_reaction_transactions_and_close_is_idempotent(self):
         day = date(2026, 11, 12)
@@ -278,10 +318,10 @@ class GameStoreTests(unittest.TestCase):
             self.store.process_reaction_update(-100, 3, last_day, [], [secret], "last-day", last_message),
             1,
         )
-        self.store.transfer(-100, 10, "bob", 1, at=last_message, event_key="last-day-transfer")
+        self.store.transfer(-100, 10, 20, 1, at=last_message, event_key="last-day-transfer")
         with self.assertRaises(InactiveGame):
             self.store.transfer(
-                -100, 10, "bob", 1, at=datetime(2026, 12, 25, 0, 0, tzinfo=ROME)
+                -100, 10, 20, 1, at=datetime(2026, 12, 25, 0, 0, tzinfo=ROME)
             )
         self.assertEqual(
             self.store.process_reaction_update(
@@ -306,7 +346,7 @@ class GameStoreTests(unittest.TestCase):
         self.assertEqual([day for day, _ in recovered], ["2026-12-24"])
 
         with self.assertRaises(InactiveGame):
-            self.store.transfer(-100, 10, "bob", 1, at=datetime(2026, 12, 25, 0, 0, tzinfo=ROME))
+            self.store.transfer(-100, 10, 20, 1, at=datetime(2026, 12, 25, 0, 0, tzinfo=ROME))
         result = self.store.finalize_game(-100, datetime(2026, 12, 25, 0, 0, tzinfo=ROME))
         self.assertEqual(result["winning_balance"], 50)
         self.assertEqual(len(result["winners"]), 2)

@@ -16,6 +16,7 @@ from ariobot.bot import (
     midnight_job,
     reaction_update,
     start_command,
+    transfer_command,
 )
 from ariobot.game import GameStore
 
@@ -229,6 +230,178 @@ class BotStartCommandTests(unittest.IsolatedAsyncioTestCase):
         await leaderboard_command(self.update, context)
         self.assertIn("Riesci a tenerlo nelle mutande", self.message.reply_text.await_args.args[0])
 
+
+class BotTransferCommandTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.tempdir = tempfile.TemporaryDirectory()
+        self.store = GameStore(Path(self.tempdir.name) / "game.sqlite3", game_year=2026)
+        self.now = datetime(2026, 11, 12, 12, 0, tzinfo=ROME)
+        self.store.start_game(-800, self.now)
+        self.store.record_message(-800, 1, 80, "sender", "Sender", self.now)
+        self.store.record_message(-800, 2, 90, None, "No Username", self.now)
+        self.store.record_message(-800, 3, 91, "recipient", "Recipient", self.now)
+        self.chat = SimpleNamespace(type="supergroup", id=-800)
+        self.actor = SimpleNamespace(id=80)
+        self.message = SimpleNamespace(
+            sender_chat=None,
+            reply_to_message=None,
+            reply_text=AsyncMock(),
+        )
+        self.update = SimpleNamespace(
+            effective_chat=self.chat,
+            effective_user=self.actor,
+            effective_message=self.message,
+            update_id=1234,
+        )
+        self.context = SimpleNamespace(
+            application=SimpleNamespace(bot_data={"game_store": self.store}),
+            args=[],
+        )
+
+    def tearDown(self):
+        self.store.close()
+        self.tempdir.cleanup()
+
+    async def test_leaderboard_escapes_unicode_display_names_as_html(self):
+        self.store.record_message(
+            -800,
+            4,
+            90,
+            None,
+            'Zoë <Admin> & "Friends"',
+            self.now,
+        )
+
+        await leaderboard_command(self.update, self.context)
+
+        text = self.message.reply_text.await_args.args[0]
+        self.assertIn(
+            '<a href="tg://user?id=90">Zoë &lt;Admin&gt; &amp; &quot;Friends&quot;</a>',
+            text,
+        )
+
+    async def test_leaderboard_reports_when_empty(self):
+        self.store.start_game(-801, self.now)
+        self.update.effective_chat.id = -801
+
+        await leaderboard_command(self.update, self.context)
+
+        self.assertEqual(self.message.reply_text.await_args.args[0], "La classifica è ancora vuota.")
+
+    async def test_transfer_command_uses_numeric_user_id(self):
+        self.context.args = ["90", "12"]
+
+        await transfer_command(self.update, self.context)
+
+        self.assertEqual(self.store.user(-800, 80)["balance"], 38)
+        self.assertEqual(self.store.user(-800, 90)["balance"], 62)
+        self.assertIn("No Username", self.message.reply_text.await_args.args[0])
+
+    async def test_transfer_command_uses_user_replied_to_without_username(self):
+        self.context.args = ["5"]
+        self.message.reply_to_message = SimpleNamespace(
+            sender_chat=None,
+            from_user=SimpleNamespace(id=90),
+        )
+
+        await transfer_command(self.update, self.context)
+
+        self.assertEqual(self.store.user(-800, 80)["balance"], 45)
+        self.assertEqual(self.store.user(-800, 90)["balance"], 55)
+
+    async def test_transfer_command_accepts_username_with_or_without_at_sign(self):
+        for username in ("@Recipient", "recipient"):
+            with self.subTest(username=username):
+                self.context.args = [username, "5"]
+                self.message.text = f"/invia {username} 5"
+
+                await transfer_command(self.update, self.context)
+                self.update.update_id += 1
+
+        self.assertEqual(self.store.user(-800, 80)["balance"], 40)
+        self.assertEqual(self.store.user(-800, 91)["balance"], 60)
+
+    async def test_transfer_command_accepts_text_mention_with_unicode_display_name(self):
+        self.context.args = ["Zoë", "🌟", "5"]
+        self.message.text = "/invia Zoë 🌟 5"
+        self.message.entities = [
+            SimpleNamespace(type="bot_command", offset=0, length=6),
+            SimpleNamespace(
+                type="text_mention",
+                offset=7,
+                length=len("Zoë 🌟".encode("utf-16-le")) // 2,
+                user=SimpleNamespace(id=90),
+            ),
+        ]
+
+        await transfer_command(self.update, self.context)
+
+        self.assertEqual(self.store.user(-800, 80)["balance"], 45)
+        self.assertEqual(self.store.user(-800, 90)["balance"], 55)
+
+    async def test_transfer_command_rejects_unlinked_name_and_unknown_username(self):
+        self.context.args = ["Some", "Name", "1"]
+        self.message.text = "/invia Some Name 1"
+
+        await transfer_command(self.update, self.context)
+
+        self.assertEqual(self.store.user(-800, 80)["balance"], 50)
+        self.message.reply_text.reset_mock()
+        self.context.args = ["@missing", "1"]
+        self.message.text = "/invia @missing 1"
+
+        await transfer_command(self.update, self.context)
+
+        self.assertEqual(self.store.user(-800, 80)["balance"], 50)
+        self.assertEqual(self.store.user(-800, 90)["balance"], 50)
+
+    async def test_transfer_command_rejects_malformed_and_out_of_range_numbers(self):
+        for args in (
+            ["not-an-id", "1"],
+            ["90", "1.5"],
+            ["0", "1"],
+            ["90", "0"],
+            ["9223372036854775808", "1"],
+            ["90", "9223372036854775808"],
+        ):
+            with self.subTest(args=args):
+                self.context.args = args
+                self.message.reply_text.reset_mock()
+
+                await transfer_command(self.update, self.context)
+
+                self.assertEqual(self.store.user(-800, 80)["balance"], 50)
+                self.assertEqual(self.store.user(-800, 90)["balance"], 50)
+                self.assertEqual(self.message.reply_text.await_count, 1)
+
+    async def test_transfer_command_rejects_messages_sent_as_chats(self):
+        self.context.args = ["90", "1"]
+        self.message.sender_chat = SimpleNamespace(id=-800)
+        await transfer_command(self.update, self.context)
+        self.assertEqual(self.store.user(-800, 80)["balance"], 50)
+        self.assertEqual(self.store.user(-800, 90)["balance"], 50)
+
+        self.message.reply_text.reset_mock()
+        self.message.sender_chat = None
+        self.context.args = ["1"]
+        self.message.reply_to_message = SimpleNamespace(
+            sender_chat=SimpleNamespace(id=-800),
+            from_user=SimpleNamespace(id=90),
+        )
+        await transfer_command(self.update, self.context)
+        self.assertEqual(self.store.user(-800, 80)["balance"], 50)
+        self.assertEqual(self.store.user(-800, 90)["balance"], 50)
+
+    async def test_leaderboard_shows_usernames_and_links_names_without_usernames(self):
+        await leaderboard_command(self.update, self.context)
+
+        text = self.message.reply_text.await_args.args[0]
+        self.assertEqual(self.message.reply_text.await_args.kwargs["parse_mode"], "HTML")
+        self.assertIn("@sender", text)
+        self.assertIn("@recipient", text)
+        self.assertIn('<a href="tg://user?id=90">No Username</a>', text)
+        self.assertNotIn("(ID:", text)
+        self.assertLess(text.index(">No Username</a>"), text.index("@recipient"))
 
 class BotReactionUpdateTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):

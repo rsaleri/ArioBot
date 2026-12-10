@@ -55,14 +55,14 @@ Gli aggiornamenti delle reaction non sono retroattivi: messaggi precedenti all'a
 - Il testo, le didascalie e i media dei messaggi non vengono salvati. SQLite conserva solo ID del gruppo e del messaggio, autore, data, profilo Telegram minimo, saldi, segreti del giorno e transazioni.
 - Una reaction segreta del giorno aggiunta a un messaggio vale 1 ArioCoin per l'autore; se viene rimossa, il punto viene stornato. La reaction del giorno non si ripete in due giorni consecutivi nello stesso gruppo.
 - `/indizio`: riceve l'indovinello del giorno senza rivelare la reaction.
-- `/invia @nomeutente numero`: trasferisce ArioCoin a un utente già registrato nel gruppo. Sono ammessi solo importi positivi e il mittente deve avere un saldo sufficiente.
-- `/classifica`: mostra i saldi correnti.
+- `/invia @username numero` (anche senza `@`): trasferisce ArioCoin a un utente già registrato nel gruppo. Si può anche menzionare il suo nome tramite Telegram, usare un ID Telegram noto oppure rispondere a un suo messaggio con `/invia numero`.
+- `/classifica`: mostra i saldi correnti con gli username o, per chi non ne ha, i nomi visibili collegati al profilo Telegram; gli ID non sono mostrati.
 - `/help`: mostra le regole del gioco.
 - `/start`: avvia la partita nel gruppo; è riservato agli amministratori.
 
 I database creati con versioni precedenti vengono migrati senza cancellare utenti o saldi, ma i gruppi non risultano avviati: serve comunque `/start`. I dati esistenti vengono conservati e non sono ricalcolati; messaggi e reaction precedenti all'avvio non generano nuovi punti.
 
-La valuta è virtuale e non ha valore monetario. Gli username possono cambiare; un partecipante senza username è mostrato con il nome Telegram e non può essere destinatario del comando `/invia`.
+La valuta è virtuale e non ha valore monetario. Gli username possono cambiare o mancare: il comando con username usa l'ultimo username registrato dal bot nel gruppo; per chi non ne ha uno, usa una menzione Telegram, un ID Telegram noto o una risposta al suo messaggio. La classifica collega i nomi visibili ai profili tramite l'ID Telegram, senza mostrarlo nel testo. Se più utenti registrati corrispondono allo stesso username, usa una menzione, l'ID noto o la risposta. Il destinatario deve avere già scritto nel gruppo dopo l'avvio della partita.
 
 ## Test
 
