@@ -484,8 +484,12 @@ class BotReactionUpdateTests(unittest.IsolatedAsyncioTestCase):
         self.store.start_game(-700, self.now)
         self.store.record_message(-700, 1, 70, "eve", "Eve", self.now)
         self.secret = self.store.get_daily_reaction(-700, self.now.date())
+        self.send_message = AsyncMock()
         self.context = SimpleNamespace(
-            application=SimpleNamespace(bot_data={"game_store": self.store})
+            application=SimpleNamespace(
+                bot_data={"game_store": self.store},
+                bot=SimpleNamespace(send_message=self.send_message),
+            )
         )
 
     def tearDown(self):
@@ -623,6 +627,97 @@ class BotReactionUpdateTests(unittest.IsolatedAsyncioTestCase):
             "SELECT amount FROM transactions WHERE chat_id = -700 AND kind = 'reaction'"
         ).fetchall()
         self.assertEqual([row["amount"] for row in txs], [1, -1])
+
+    async def test_self_reaction_warns_once_and_does_not_score_username(self):
+        update = SimpleNamespace(
+            update_id=301,
+            message_reaction=SimpleNamespace(
+                chat=SimpleNamespace(type="supergroup", id=-700),
+                date=self.now,
+                message_id=1,
+                user=SimpleNamespace(
+                    id=70, username="eve", first_name="Eve", last_name=None
+                ),
+                actor_chat=None,
+                old_reaction=[],
+                new_reaction=[SimpleNamespace(emoji=self.secret)],
+            ),
+        )
+
+        await reaction_update(update, self.context)
+        await reaction_update(update, self.context)
+
+        self.assertEqual(self.send_message.await_count, 1)
+        self.assertEqual(self.send_message.await_args.args[0], -700)
+        self.assertIn("@eve", self.send_message.await_args.args[1])
+        self.assertIn("pompini", self.send_message.await_args.args[1])
+        self.assertEqual(self.store.user(-700, 70)["balance"], 50)
+        self.assertEqual(
+            self.store._connection.execute(
+                "SELECT COUNT(*) FROM transactions WHERE chat_id = -700 AND kind = 'reaction'"
+            ).fetchone()[0],
+            0,
+        )
+
+    async def test_self_reaction_warning_uses_display_name_without_username(self):
+        self.store.record_message(-700, 2, 70, None, "Eve Example", self.now)
+        update = SimpleNamespace(
+            update_id=302,
+            message_reaction=SimpleNamespace(
+                chat=SimpleNamespace(type="supergroup", id=-700),
+                date=self.now,
+                message_id=2,
+                user=SimpleNamespace(
+                    id=70, username=None, first_name="Eve", last_name="Example"
+                ),
+                actor_chat=None,
+                old_reaction=[],
+                new_reaction=[SimpleNamespace(emoji=self.secret)],
+            ),
+        )
+
+        await reaction_update(update, self.context)
+
+        self.assertEqual(self.send_message.await_count, 1)
+        self.assertIn("Eve Example", self.send_message.await_args.args[1])
+        self.assertEqual(self.store.user(-700, 70)["balance"], 50)
+
+    async def test_non_self_or_non_daily_reaction_does_not_warn(self):
+        other_user_update = SimpleNamespace(
+            update_id=303,
+            message_reaction=SimpleNamespace(
+                chat=SimpleNamespace(type="supergroup", id=-700),
+                date=self.now,
+                message_id=1,
+                user=SimpleNamespace(
+                    id=71, username="other", first_name="Other", last_name=None
+                ),
+                actor_chat=None,
+                old_reaction=[],
+                new_reaction=[SimpleNamespace(emoji=self.secret)],
+            ),
+        )
+        other_reaction = next(item[0] for item in self.store.reactions if item[0] != self.secret)
+        self_reaction_update = SimpleNamespace(
+            update_id=304,
+            message_reaction=SimpleNamespace(
+                chat=SimpleNamespace(type="supergroup", id=-700),
+                date=self.now,
+                message_id=1,
+                user=SimpleNamespace(
+                    id=70, username="eve", first_name="Eve", last_name=None
+                ),
+                actor_chat=None,
+                old_reaction=[],
+                new_reaction=[SimpleNamespace(emoji=other_reaction)],
+            ),
+        )
+
+        await reaction_update(other_user_update, self.context)
+        await reaction_update(self_reaction_update, self.context)
+
+        self.assertEqual(self.send_message.await_count, 0)
+        self.assertEqual(self.store.user(-700, 70)["balance"], 51)
 
 
 if __name__ == "__main__":

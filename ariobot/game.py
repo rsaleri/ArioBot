@@ -375,8 +375,9 @@ class GameStore:
         new_reactions: Iterable[str],
         event_key: str,
         at: datetime | None = None,
-    ) -> int:
-        """Apply the net daily-reaction change to the message author's coin balance."""
+        actor_user_id: int | None = None,
+    ) -> int | None:
+        """Apply a daily-reaction change to the message author's coin balance."""
         day_text = self._day_text(day)
         event_time = self._local_datetime(at)
         old_reactions = tuple(old_reactions)
@@ -491,6 +492,24 @@ class GameStore:
                     message_id,
                     event_key,
                     bool(old_counts[reaction] or new_counts[reaction]),
+                )
+                return 0
+            if actor_user_id == message["sender_id"]:
+                if delta > 0:
+                    LOGGER.info(
+                        "reaction update ignored chat_id=%s message_id=%s event_key=%s "
+                        "reason=self_reaction transaction=none",
+                        chat_id,
+                        message_id,
+                        event_key,
+                    )
+                    return None
+                LOGGER.info(
+                    "reaction update ignored chat_id=%s message_id=%s event_key=%s "
+                    "reason=self_reaction_removal transaction=none",
+                    chat_id,
+                    message_id,
+                    event_key,
                 )
                 return 0
             self._connection.execute(

@@ -37,7 +37,8 @@ HELP_TEXT = (
     "🎮 *ArioCoin: regole del gioco*\n\n"
     "Un amministratore deve avviare il gioco nel gruppo con /start.\n"
     "Ogni partecipante parte con 50 ArioCoin. Ogni reaction segreta del giorno ricevuta "
-    "su un tuo messaggio ti assegna 1 ArioCoin; se viene rimossa, il relativo punto viene stornato.\n"
+    "su un tuo messaggio ti assegna 1 ArioCoin; se viene rimossa, il relativo punto viene stornato. "
+    "Non puoi assegnarti punti reagendo ai tuoi messaggi: il bot segnalerà il tentativo.\n"
     "La reaction cambia ogni giorno: chiedi un indizio con /indizio. La classifica del giorno "
     "viene chiusa a mezzanotte.\n\n"
     "Usa /invia @username numero (anche senza @), menziona il nome del partecipante, "
@@ -376,10 +377,17 @@ async def transfer_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             result["amount"],
             recipient["balance"],
         )
-    name = f"@{recipient['username']}" if recipient["username"] else recipient["display_name"]
+    if recipient["username"]:
+        name = f"@{escape(recipient['username'])}"
+    else:
+        name = (
+            f'<a href="tg://user?id={recipient["user_id"]}">'
+            f'{escape(recipient["display_name"])}</a>'
+        )
     await update.effective_message.reply_text(
-        f"✅ Inviati {result['amount']} ArioCoin a {name} (ID: {recipient['user_id']}). "
+        f"✅ Inviati {result['amount']} ArioCoin a {name}. "
         f"Saldo destinatario: {recipient['balance']}.",
+        parse_mode = "HTML"
     )
 
 
@@ -483,7 +491,7 @@ async def reaction_update(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         old_reactions,
         new_reactions,
     )
-    store.process_reaction_update(
+    result = store.process_reaction_update(
         chat_id=reaction_update.chat.id,
         message_id=reaction_update.message_id,
         day=local_time.date(),
@@ -491,7 +499,21 @@ async def reaction_update(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         new_reactions=new_reactions,
         event_key=str(update.update_id),
         at=local_time,
+        actor_user_id=user_id,
     )
+    if result is None and user:
+        if user["username"]:
+            user_name = f"@{escape(user['username'])}"
+        else:
+            user_name = (
+                f'<a href="tg://user?id={user["user_id"]}">'
+                f'{escape(user["display_name"])}</a>'
+            )
+        await context.application.bot.send_message(
+            reaction_update.chat.id,
+            f"⚠️ L'utente {user_name} sta tentando di farsi i pompini da solo.",
+            parse_mode = "HTML"
+        )
 
 
 async def _close_and_publish(application: Application, store: GameStore, day: date) -> None:

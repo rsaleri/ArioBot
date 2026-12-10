@@ -252,6 +252,31 @@ class GameStoreTests(unittest.TestCase):
         ).fetchall()
         self.assertEqual([row["amount"] for row in txs], [1, -1])
 
+    def test_self_daily_reaction_does_not_change_balance_or_debit_on_removal(self):
+        day = date(2026, 11, 12)
+        secret = self.store.get_daily_reaction(-100, day)
+
+        self.assertIsNone(
+            self.store.process_reaction_update(
+                -100, 1, day, [], [secret], "self-add", self.now, actor_user_id=10
+            )
+        )
+        self.assertEqual(self.store.user(-100, 10)["balance"], 50)
+
+        self.assertEqual(
+            self.store.process_reaction_update(
+                -100, 1, day, [secret], [], "self-remove", self.now, actor_user_id=10
+            ),
+            0,
+        )
+        self.assertEqual(self.store.user(-100, 10)["balance"], 50)
+        self.assertEqual(
+            self.store._connection.execute(
+                "SELECT COUNT(*) FROM transactions WHERE chat_id = -100 AND kind = 'reaction'"
+            ).fetchone()[0],
+            0,
+        )
+
     def test_group_data_is_isolated_and_daily_secret_changes(self):
         day = date(2026, 11, 12)
         first = self.store.get_daily_reaction(-100, day)
