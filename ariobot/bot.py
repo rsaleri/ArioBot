@@ -36,16 +36,19 @@ _SQLITE_INTEGER_MAX = (1 << 63) - 1
 HELP_TEXT = (
     "🎮 *ArioCoin: regole del gioco*\n\n"
     "Un amministratore deve avviare il gioco nel gruppo con /start.\n"
-    "Ogni partecipante parte con 50 ArioCoin. Ogni reaction segreta del giorno ricevuta "
+    "Ogni partecipante parte con 50 ArioCoin. Ogni reaction [i]segreta[/i] del giorno ricevuta "
     "su un tuo messaggio ti assegna 1 ArioCoin; se viene rimossa, il relativo punto viene stornato. "
-    "Non puoi assegnarti punti reagendo ai tuoi messaggi: il bot segnalerà il tentativo.\n"
-    "La reaction cambia ogni giorno: chiedi un indizio con /indizio. La classifica del giorno "
-    "viene chiusa a mezzanotte.\n\n"
-    "Usa /invia @username numero (anche senza @), menziona il nome del partecipante, "
-    "oppure usa il suo ID o rispondi a un messaggio con /invia numero. "
-    "/classifica mostra saldi e username o nomi cliccabili; gli ID non sono mostrati. "
-    "usa /help per queste regole. Il gioco termina alla mezzanotte "
-    "tra il 24 e il 25 dicembre: vince chi ha più ArioCoin."
+    "Non puoi assegnarti punti reagendo ai tuoi messaggi... "
+    "cioè... puoi, __ma io non lo consiglio__.\n"
+    "La reaction cambia ogni giorno: chiedi un indizio con /indizio.\n"
+    "La classifica del giorno viene chiusa a mezzanotte.\n\n"
+    "/invia @username numero (anche senza @), menziona il nome del partecipante, "
+    "oppure usa il suo ID o rispondi a un messaggio con /invia numero per convincere "
+    "qualcuno a darti ragione comprandoti il suo appoggio.\n"
+    "/classifica mostra saldi e username o nomi cliccabili\n"
+    "/help mostra queste informazioni.\n\n"
+    "Il gioco termina alla mezzanotte tra il 24 e il 25 dicembre: vince chi ha più ArioCoin."
+    "\n\n\nNO NON SONO TAGGABILE PER RIASSUMERTI QUELLO CHE NON HAI VOGLIA DI LEGGERE, NEGRO ANALFABETA!"
 )
 
 
