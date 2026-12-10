@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import random
 import sqlite3
 import threading
@@ -12,6 +13,9 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Iterable
 from zoneinfo import ZoneInfo
+
+
+LOGGER = logging.getLogger(__name__)
 
 
 DEFAULT_REACTIONS = (
@@ -320,54 +324,151 @@ class GameStore:
         """Apply the net daily-reaction change to the message author's coin balance."""
         day_text = self._day_text(day)
         event_time = self._local_datetime(at)
-        if not self._day_in_season(day_text) or not self.is_game_active(event_time):
+        old_reactions = tuple(old_reactions)
+        new_reactions = tuple(new_reactions)
+        LOGGER.info(
+            "processing reaction update chat_id=%s message_id=%s event_key=%s day=%s "
+            "old_reactions=%s new_reactions=%s",
+            chat_id,
+            message_id,
+            event_key,
+            day_text,
+            old_reactions,
+            new_reactions,
+        )
+        if not self._day_in_season(day_text):
+            LOGGER.info(
+                "reaction update ignored chat_id=%s message_id=%s event_key=%s "
+                "reason=outside_season daily_reaction_comparison=skipped transaction=none",
+                chat_id,
+                message_id,
+                event_key,
+            )
+            return 0
+        if not self.is_game_active(event_time):
+            LOGGER.info(
+                "reaction update ignored chat_id=%s message_id=%s event_key=%s "
+                "reason=game_inactive daily_reaction_comparison=skipped transaction=none",
+                chat_id,
+                message_id,
+                event_key,
+            )
             return 0
         old_counts, new_counts = Counter(old_reactions), Counter(new_reactions)
+        transaction_user_id = None
+        transaction_amount = 0
         with self._lock, self._connection:
             group = self._connection.execute(
                 "SELECT started_at FROM groups WHERE chat_id = ?", (chat_id,)
             ).fetchone()
             if not group or not group["started_at"]:
+                LOGGER.info(
+                    "reaction update ignored chat_id=%s message_id=%s event_key=%s "
+                    "reason=game_not_started daily_reaction_comparison=skipped transaction=none",
+                    chat_id,
+                    message_id,
+                    event_key,
+                )
                 return 0
             started_at = self._local_datetime(datetime.fromisoformat(group["started_at"]))
             if event_time < started_at:
+                LOGGER.info(
+                    "reaction update ignored chat_id=%s message_id=%s event_key=%s "
+                    "reason=before_game_start daily_reaction_comparison=skipped transaction=none",
+                    chat_id,
+                    message_id,
+                    event_key,
+                )
                 return 0
             message = self._connection.execute(
                 "SELECT sender_id, sent_at FROM messages WHERE chat_id = ? AND message_id = ?",
                 (chat_id, message_id),
             ).fetchone()
             if not message:
+                LOGGER.info(
+                    "reaction update ignored chat_id=%s message_id=%s event_key=%s "
+                    "reason=unknown_message (unknown message) daily_reaction_comparison=skipped transaction=none",
+                    chat_id,
+                    message_id,
+                    event_key,
+                )
                 return 0
             if self._local_datetime(datetime.fromisoformat(message["sent_at"])) < started_at:
+                LOGGER.info(
+                    "reaction update ignored chat_id=%s message_id=%s event_key=%s "
+                    "reason=message_before_game_start daily_reaction_comparison=skipped transaction=none",
+                    chat_id,
+                    message_id,
+                    event_key,
+                )
                 return 0
             reaction, _ = self._daily_secret(self._connection, chat_id, day_text)
+            delta = new_counts[reaction] - old_counts[reaction]
+            LOGGER.info(
+                "daily reaction comparison chat_id=%s message_id=%s event_key=%s "
+                "daily_reaction=%s matches_daily_reaction=%s daily_reaction_present=%s delta=%s",
+                chat_id,
+                message_id,
+                event_key,
+                reaction,
+                bool(old_counts[reaction] or new_counts[reaction]),
+                bool(old_counts[reaction] or new_counts[reaction]),
+                delta,
+            )
             cursor = self._connection.execute(
                 "INSERT OR IGNORE INTO processed_updates(chat_id, event_key) VALUES (?, ?)",
                 (chat_id, str(event_key)),
             )
             if cursor.rowcount == 0:
+                LOGGER.info(
+                    "reaction update ignored chat_id=%s message_id=%s event_key=%s "
+                    "reason=duplicate_event transaction=none",
+                    chat_id,
+                    message_id,
+                    event_key,
+                )
                 return 0
-            delta = new_counts[reaction] - old_counts[reaction]
-            if delta:
-                self._connection.execute(
-                    "UPDATE users SET balance = balance + ? WHERE chat_id = ? AND user_id = ?",
-                    (delta, chat_id, message["sender_id"]),
+            if not delta:
+                LOGGER.info(
+                    "reaction update processed chat_id=%s message_id=%s event_key=%s "
+                    "daily_reaction_present=%s no transaction reason=no_net_change",
+                    chat_id,
+                    message_id,
+                    event_key,
+                    bool(old_counts[reaction] or new_counts[reaction]),
                 )
-                self._connection.execute(
-                    """INSERT INTO transactions
-                       (chat_id, user_id, kind, amount, day, event_key, reference, created_at)
-                       VALUES (?, ?, 'reaction', ?, ?, ?, ?, ?)""",
-                    (
-                        chat_id,
-                        message["sender_id"],
-                        delta,
-                        day_text,
-                        f"reaction:{chat_id}:{event_key}",
-                        str(message_id),
-                        event_time.isoformat(),
-                    ),
-                )
-            return delta
+                return 0
+            self._connection.execute(
+                "UPDATE users SET balance = balance + ? WHERE chat_id = ? AND user_id = ?",
+                (delta, chat_id, message["sender_id"]),
+            )
+            self._connection.execute(
+                """INSERT INTO transactions
+                   (chat_id, user_id, kind, amount, day, event_key, reference, created_at)
+                   VALUES (?, ?, 'reaction', ?, ?, ?, ?, ?)""",
+                (
+                    chat_id,
+                    message["sender_id"],
+                    delta,
+                    day_text,
+                    f"reaction:{chat_id}:{event_key}",
+                    str(message_id),
+                    event_time.isoformat(),
+                ),
+            )
+            transaction_user_id = message["sender_id"]
+            transaction_amount = delta
+        LOGGER.info(
+            "reaction transaction committed chat_id=%s message_id=%s event_key=%s "
+            "user_id=%s amount=%s day=%s",
+            chat_id,
+            message_id,
+            event_key,
+            transaction_user_id,
+            transaction_amount,
+            day_text,
+        )
+        return transaction_amount
 
     def _day_in_season(self, day_text: str) -> bool:
         day_value = date.fromisoformat(day_text)

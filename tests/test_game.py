@@ -132,9 +132,20 @@ class GameStoreTests(unittest.TestCase):
     def test_reaction_add_remove_and_duplicate_update_are_atomic(self):
         day = date(2026, 11, 12)
         secret = self.store.get_daily_reaction(-100, day)
-        self.assertEqual(self.store.process_reaction_update(-100, 1, day, [], [secret], "u1", self.now), 1)
+        with self.assertLogs("ariobot.game", level="INFO") as logs:
+            self.assertEqual(
+                self.store.process_reaction_update(-100, 1, day, [], [secret], "u1", self.now),
+                1,
+            )
+        self.assertTrue(any("matches_daily_reaction=True" in entry for entry in logs.output))
+        self.assertTrue(any("transaction committed" in entry for entry in logs.output))
         self.assertEqual(self.store.user(-100, 10)["balance"], 51)
-        self.assertEqual(self.store.process_reaction_update(-100, 1, day, [], [secret], "u1", self.now), 0)
+        with self.assertLogs("ariobot.game", level="INFO") as logs:
+            self.assertEqual(
+                self.store.process_reaction_update(-100, 1, day, [], [secret], "u1", self.now),
+                0,
+            )
+        self.assertTrue(any("duplicate" in entry for entry in logs.output))
         self.assertEqual(self.store.process_reaction_update(-100, 1, day, [secret], [], "u2", self.now), -1)
         self.assertEqual(self.store.user(-100, 10)["balance"], 50)
         txs = self.store._connection.execute(
@@ -155,10 +166,50 @@ class GameStoreTests(unittest.TestCase):
         self.assertEqual(other_group in {reaction for reaction, _ in self.store.reactions}, True)
 
     def test_unknown_message_reaction_is_ignored(self):
+        with self.assertLogs("ariobot.game", level="INFO") as logs:
+            self.assertEqual(
+                self.store.process_reaction_update(
+                    -100, 99, date(2026, 11, 12), [], ["🎃"], "unknown", self.now
+                ),
+                0,
+            )
+        self.assertTrue(any("unknown message" in entry for entry in logs.output))
+        self.assertEqual(self.store.user(-100, 10)["balance"], 50)
+
+    def test_non_daily_reaction_is_logged_without_creating_a_transaction(self):
+        daily_reaction = self.store.get_daily_reaction(-100, self.now.date())
+        other_reaction = next(item[0] for item in self.store.reactions if item[0] != daily_reaction)
+        with self.assertLogs("ariobot.game", level="INFO") as logs:
+            result = self.store.process_reaction_update(
+                -100, 1, self.now.date(), [], [other_reaction], "not-daily", self.now
+            )
+
+        self.assertEqual(result, 0)
+        self.assertTrue(any("matches_daily_reaction=False" in entry for entry in logs.output))
+        self.assertTrue(any("no transaction" in entry for entry in logs.output))
+        self.assertEqual(self.store.user(-100, 10)["balance"], 50)
         self.assertEqual(
-            self.store.process_reaction_update(-100, 99, date(2026, 11, 12), [], ["🎃"], "unknown", self.now),
+            self.store._connection.execute(
+                "SELECT COUNT(*) FROM transactions WHERE chat_id = -100 AND kind = 'reaction'"
+            ).fetchone()[0],
             0,
         )
+
+    def test_failed_reaction_transaction_is_not_logged_as_committed(self):
+        secret = self.store.get_daily_reaction(-100, self.now.date())
+        self.store._connection.execute(
+            """CREATE TRIGGER reject_reaction_transaction
+               BEFORE INSERT ON transactions WHEN NEW.kind = 'reaction'
+               BEGIN SELECT RAISE(ABORT, 'rejected reaction transaction'); END"""
+        )
+
+        with self.assertLogs("ariobot.game", level="INFO") as logs:
+            with self.assertRaises(sqlite3.IntegrityError):
+                self.store.process_reaction_update(
+                    -100, 1, self.now.date(), [], [secret], "failed", self.now
+                )
+
+        self.assertFalse(any("transaction committed" in entry for entry in logs.output))
         self.assertEqual(self.store.user(-100, 10)["balance"], 50)
 
     def test_transfer_success_and_invalid_cases(self):

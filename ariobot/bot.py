@@ -215,16 +215,52 @@ def _reaction_key(reaction) -> str:
 
 async def reaction_update(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     reaction_update = update.message_reaction
-    if not reaction_update or reaction_update.chat.type not in ("group", "supergroup"):
+    if not reaction_update:
+        LOGGER.info("reaction update ignored update_id=%s reason=no_reaction_data", update.update_id)
         return
+
+    old_reactions = tuple(_reaction_key(item) for item in reaction_update.old_reaction)
+    new_reactions = tuple(_reaction_key(item) for item in reaction_update.new_reaction)
+    user = getattr(reaction_update, "user", None)
+    actor_chat = getattr(reaction_update, "actor_chat", None)
+    user_id = user.id if user else None
+    actor_chat_id = actor_chat.id if actor_chat else None
+    if reaction_update.chat.type not in ("group", "supergroup"):
+        LOGGER.info(
+            "reaction update received update_id=%s chat_id=%s chat_type=%s message_id=%s "
+            "user_id=%s actor_chat_id=%s old_reactions=%s new_reactions=%s ignored=non_group",
+            update.update_id,
+            reaction_update.chat.id,
+            reaction_update.chat.type,
+            reaction_update.message_id,
+            user_id,
+            actor_chat_id,
+            old_reactions,
+            new_reactions,
+        )
+        return
+
     store = _store(context)
     local_time = reaction_update.date.astimezone(store.timezone)
+    LOGGER.info(
+        "reaction update received update_id=%s chat_id=%s chat_type=%s message_id=%s "
+        "user_id=%s actor_chat_id=%s date=%s old_reactions=%s new_reactions=%s",
+        update.update_id,
+        reaction_update.chat.id,
+        reaction_update.chat.type,
+        reaction_update.message_id,
+        user_id,
+        actor_chat_id,
+        local_time.isoformat(),
+        old_reactions,
+        new_reactions,
+    )
     store.process_reaction_update(
         chat_id=reaction_update.chat.id,
         message_id=reaction_update.message_id,
         day=local_time.date(),
-        old_reactions=(_reaction_key(item) for item in reaction_update.old_reaction),
-        new_reactions=(_reaction_key(item) for item in reaction_update.new_reaction),
+        old_reactions=old_reactions,
+        new_reactions=new_reactions,
         event_key=str(update.update_id),
         at=local_time,
     )

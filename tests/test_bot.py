@@ -14,6 +14,7 @@ from ariobot.bot import (
     hint_command,
     leaderboard_command,
     midnight_job,
+    reaction_update,
     start_command,
 )
 from ariobot.game import GameStore
@@ -222,11 +223,61 @@ class BotStartCommandTests(unittest.IsolatedAsyncioTestCase):
     async def test_hint_and_leaderboard_require_a_started_game(self):
         context = self.make_context("member")
         await hint_command(self.update, context)
-        self.assertIn("non è ancora iniziato", self.message.reply_text.await_args.args[0])
+        self.assertIn("Riesci a tenerlo nelle mutande", self.message.reply_text.await_args.args[0])
 
         self.message.reply_text.reset_mock()
         await leaderboard_command(self.update, context)
-        self.assertIn("non è ancora iniziato", self.message.reply_text.await_args.args[0])
+        self.assertIn("Riesci a tenerlo nelle mutande", self.message.reply_text.await_args.args[0])
+
+
+class BotReactionUpdateTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.tempdir = tempfile.TemporaryDirectory()
+        self.store = GameStore(Path(self.tempdir.name) / "game.sqlite3", game_year=2026)
+        self.now = datetime(2026, 11, 12, 12, 0, tzinfo=ROME)
+        self.store.start_game(-700, self.now)
+        self.store.record_message(-700, 1, 70, "eve", "Eve", self.now)
+        self.secret = self.store.get_daily_reaction(-700, self.now.date())
+        self.context = SimpleNamespace(
+            application=SimpleNamespace(bot_data={"game_store": self.store})
+        )
+
+    def tearDown(self):
+        self.store.close()
+        self.tempdir.cleanup()
+
+    async def test_logs_received_reaction_and_persists_addition_and_removal(self):
+        update = SimpleNamespace(update_id=101)
+        update.message_reaction = SimpleNamespace(
+            chat=SimpleNamespace(type="supergroup", id=-700),
+            date=self.now,
+            message_id=1,
+            user=SimpleNamespace(id=71),
+            actor_chat=None,
+            old_reaction=[],
+            new_reaction=[SimpleNamespace(emoji=self.secret)],
+        )
+
+        with self.assertLogs("ariobot.bot", level="INFO") as logs:
+            await reaction_update(update, self.context)
+
+        self.assertIn("update_id=101", logs.output[0])
+        self.assertIn("chat_id=-700", logs.output[0])
+        self.assertIn("message_id=1", logs.output[0])
+        self.assertIn("user_id=71", logs.output[0])
+        self.assertIn(self.secret, logs.output[0])
+        self.assertEqual(self.store.user(-700, 70)["balance"], 51)
+
+        update.update_id = 102
+        update.message_reaction.old_reaction = [SimpleNamespace(emoji=self.secret)]
+        update.message_reaction.new_reaction = []
+        await reaction_update(update, self.context)
+
+        self.assertEqual(self.store.user(-700, 70)["balance"], 50)
+        txs = self.store._connection.execute(
+            "SELECT amount FROM transactions WHERE chat_id = -700 AND kind = 'reaction'"
+        ).fetchall()
+        self.assertEqual([row["amount"] for row in txs], [1, -1])
 
 
 if __name__ == "__main__":
