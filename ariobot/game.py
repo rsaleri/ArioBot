@@ -21,18 +21,18 @@ ANONYMOUS_ADMIN_ID = 1087968824
 
 
 DEFAULT_REACTIONS = (
-    # ("🎃", "È la reaction preferita di Mario Giordano."),
-    # ("💩", "L'India."),
-    # ("❤️", "Ciò che conta davvero è che le sborra qua dentro."),
-    # ("🔥", "Lotta armata? Lotta armata!"),
-    # ("🌚", "E vorrebbero dar fuoco ad ogni zingara. Ma l'unica che accendono è quella che dà loro l'elemosina ogni sera. Quando mi nascondo sulla faccia oscura della loro..."),
-    # ("🦄", "Le lesbiche lo cavalcano sedendo sulla sua fronte."),
-    # ("🗿", "EHI TU SCEMO SCEMO! DAI ME GOMMA GOMMA!"),
-    # ("🤔", "Is it bait or just plain stupid?"),
+    ("🎃", "È la reaction preferita di Mario Giordano."),
+    ("💩", "L'India."),
+    ("❤️", "Ciò che conta davvero è che le sborra qua dentro."),
+    ("🔥", "Lotta armata? Lotta armata!"),
+    ("🌚", "E vorrebbero dar fuoco ad ogni zingara. Ma l'unica che accendono è quella che dà loro l'elemosina ogni sera. Quando mi nascondo sulla faccia oscura della loro..."),
+    ("🦄", "Le lesbiche lo cavalcano sedendo sulla sua fronte."),
+    ("🗿", "EHI TU SCEMO SCEMO! DAI ME GOMMA GOMMA!"),
+    ("🤔", "Is it bait or just plain stupid?"),
     ("☃", "L'Europa secondo la Russia da 4 anni a questa parte."),
-    # ("🎉", "È quello che si usa quando in Russia esplode qualcosa."),
-    # ("🍾", "Sboccia e squirta 🎶 Squirta e sboccia 🎶"),
-    # ("🎄", "PAIGE NO!"),
+    ("🎉", "È quello che si usa quando in Russia esplode qualcosa."),
+    ("🍾", "Sboccia e squirta 🎶 Squirta e sboccia 🎶"),
+    ("🎄", "PAIGE NO!"),
 )
 
 
