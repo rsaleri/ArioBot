@@ -507,7 +507,7 @@ async def reaction_update(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         else:
             user_name = (
                 f'<a href="tg://user?id={user["id"]}">'
-                f'{escape(user["display_name"])}</a>'
+                f'{escape(_display_name(user))}</a>'
             )
         await context.application.bot.send_message(
             reaction_update.chat.id,
