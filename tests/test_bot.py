@@ -11,6 +11,7 @@ from telegram.error import TelegramError
 from ariobot.bot import (
     _recover_missed_days,
     build_application,
+    capture_message,
     hint_command,
     leaderboard_command,
     midnight_job,
@@ -297,6 +298,76 @@ class BotTransferCommandTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.store.user(-800, 90)["balance"], 62)
         self.assertIn("No Username", self.message.reply_text.await_args.args[0])
 
+    async def test_transfer_logs_success_without_logging_display_name_or_message_text(self):
+        self.context.args = ["90", "3"]
+        self.message.text = "/invia 90 3"
+
+        with self.assertLogs("ariobot.bot", level="INFO") as logs:
+            await transfer_command(self.update, self.context)
+
+        output = "\n".join(logs.output)
+        self.assertIn("transfer received update_id=1234 chat_id=-800 sender_id=80", output)
+        self.assertIn("transfer parsed update_id=1234", output)
+        self.assertIn("recipient_source=user_id recipient=90 amount=3", output)
+        self.assertIn("transfer completed update_id=1234", output)
+        self.assertIn("recipient_id=90 amount=3", output)
+        self.assertNotIn("No Username", output)
+        self.assertNotIn("/invia 90 3", output)
+
+    async def test_transfer_logs_duplicate_update_without_applying_it_twice(self):
+        self.context.args = ["90", "3"]
+        await transfer_command(self.update, self.context)
+
+        with self.assertLogs("ariobot.bot", level="INFO") as logs:
+            await transfer_command(self.update, self.context)
+
+        self.assertIn("transfer duplicate update_id=1234", "\n".join(logs.output))
+        self.assertEqual(self.store.user(-800, 80)["balance"], 47)
+        self.assertEqual(self.store.user(-800, 90)["balance"], 53)
+
+    async def test_transfer_logs_recipient_resolution_modes(self):
+        cases = (
+            ("username", ["@recipient", "1"], None),
+            ("reply", ["1"], SimpleNamespace(sender_chat=None, from_user=SimpleNamespace(id=90))),
+        )
+        for expected_source, args, reply_to in cases:
+            with self.subTest(source=expected_source):
+                self.context.args = args
+                self.message.reply_to_message = reply_to
+                with self.assertLogs("ariobot.bot", level="INFO") as logs:
+                    await transfer_command(self.update, self.context)
+                self.assertIn(f"recipient_source={expected_source}", "\n".join(logs.output))
+                self.update.update_id += 1
+
+        self.context.args = ["Zoë", "🌟", "1"]
+        self.message.reply_to_message = None
+        self.message.text = "/invia Zoë 🌟 1"
+        self.message.entities = [
+            SimpleNamespace(type="bot_command", offset=0, length=6),
+            SimpleNamespace(
+                type="text_mention",
+                offset=7,
+                length=len("Zoë 🌟".encode("utf-16-le")) // 2,
+                user=SimpleNamespace(id=90),
+            ),
+        ]
+        with self.assertLogs("ariobot.bot", level="INFO") as logs:
+            await transfer_command(self.update, self.context)
+        self.assertIn("recipient_source=text_mention recipient=90 amount=1", "\n".join(logs.output))
+
+    async def test_transfer_logs_invalid_input_and_game_rejection(self):
+        self.context.args = ["not-an-id", "1"]
+        with self.assertLogs("ariobot.bot", level="INFO") as logs:
+            await transfer_command(self.update, self.context)
+        self.assertIn("reason=invalid_input recipient_source=invalid_target", "\n".join(logs.output))
+
+        self.message.reply_text.reset_mock()
+        self.context.args = ["999", "1"]
+        self.update.update_id += 1
+        with self.assertLogs("ariobot.bot", level="INFO") as logs:
+            await transfer_command(self.update, self.context)
+        self.assertIn("reason=game_error error_type=UnknownUser", "\n".join(logs.output))
+
     async def test_transfer_command_uses_user_replied_to_without_username(self):
         self.context.args = ["5"]
         self.message.reply_to_message = SimpleNamespace(
@@ -377,7 +448,9 @@ class BotTransferCommandTests(unittest.IsolatedAsyncioTestCase):
     async def test_transfer_command_rejects_messages_sent_as_chats(self):
         self.context.args = ["90", "1"]
         self.message.sender_chat = SimpleNamespace(id=-800)
-        await transfer_command(self.update, self.context)
+        with self.assertLogs("ariobot.bot", level="INFO") as logs:
+            await transfer_command(self.update, self.context)
+        self.assertIn("reason=sender_is_chat sender_chat_id=-800", "\n".join(logs.output))
         self.assertEqual(self.store.user(-800, 80)["balance"], 50)
         self.assertEqual(self.store.user(-800, 90)["balance"], 50)
 
@@ -418,6 +491,105 @@ class BotReactionUpdateTests(unittest.IsolatedAsyncioTestCase):
     def tearDown(self):
         self.store.close()
         self.tempdir.cleanup()
+
+    async def test_capture_ignores_chat_sender_with_or_without_apparent_user_but_accepts_real_user(self):
+        anonymous_user = SimpleNamespace(
+            id=1087968824,
+            username=None,
+            first_name="Anonymous",
+            last_name=None,
+        )
+        for index, user in enumerate((None, anonymous_user), start=2):
+            message = SimpleNamespace(
+                sender_chat=SimpleNamespace(id=-700),
+                message_id=index,
+                date=self.now,
+            )
+            update = SimpleNamespace(
+                effective_message=message,
+                effective_user=user,
+                effective_chat=SimpleNamespace(type="supergroup", id=-700),
+            )
+            await capture_message(update, self.context)
+
+        self.assertIsNone(self.store.user(-700, 1087968824))
+        self.assertIsNone(self.store.user(-700, 72))
+
+        update = SimpleNamespace(
+            effective_message=SimpleNamespace(
+                sender_chat=None,
+                message_id=4,
+                date=self.now,
+            ),
+            effective_user=SimpleNamespace(
+                id=72, username="realuser", first_name="Real", last_name=None
+            ),
+            effective_chat=SimpleNamespace(type="supergroup", id=-700),
+        )
+        await capture_message(update, self.context)
+
+        self.assertEqual(self.store.user(-700, 72)["balance"], 50)
+        self.assertIsNotNone(
+            self.store._connection.execute(
+                "SELECT 1 FROM messages WHERE chat_id = -700 AND message_id = 4"
+            ).fetchone()
+        )
+
+    async def test_anonymous_reaction_on_real_message_still_scores_and_chat_message_does_not(self):
+        await capture_message(
+            SimpleNamespace(
+                effective_message=SimpleNamespace(
+                    sender_chat=SimpleNamespace(id=-700),
+                    message_id=2,
+                    date=self.now,
+                ),
+                effective_user=SimpleNamespace(
+                    id=1087968824,
+                    username=None,
+                    first_name="Anonymous",
+                    last_name=None,
+                ),
+                effective_chat=SimpleNamespace(type="supergroup", id=-700),
+            ),
+            self.context,
+        )
+
+        real_message_update = SimpleNamespace(
+            update_id=201,
+            message_reaction=SimpleNamespace(
+                chat=SimpleNamespace(type="supergroup", id=-700),
+                date=self.now,
+                message_id=1,
+                user=None,
+                actor_chat=SimpleNamespace(id=-700),
+                old_reaction=[],
+                new_reaction=[SimpleNamespace(emoji=self.secret)],
+            ),
+        )
+        await reaction_update(real_message_update, self.context)
+
+        chat_message_update = SimpleNamespace(
+            update_id=202,
+            message_reaction=SimpleNamespace(
+                chat=SimpleNamespace(type="supergroup", id=-700),
+                date=self.now,
+                message_id=2,
+                user=SimpleNamespace(id=71),
+                actor_chat=None,
+                old_reaction=[],
+                new_reaction=[SimpleNamespace(emoji=self.secret)],
+            ),
+        )
+        await reaction_update(chat_message_update, self.context)
+
+        self.assertEqual(self.store.user(-700, 70)["balance"], 51)
+        self.assertIsNone(self.store.user(-700, 1087968824))
+        self.assertEqual(
+            self.store._connection.execute(
+                "SELECT COUNT(*) FROM transactions WHERE chat_id = -700 AND kind = 'reaction'"
+            ).fetchone()[0],
+            1,
+        )
 
     async def test_logs_received_reaction_and_persists_addition_and_removal(self):
         update = SimpleNamespace(update_id=101)

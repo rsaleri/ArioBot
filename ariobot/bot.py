@@ -19,7 +19,15 @@ from telegram.ext import (
     filters,
 )
 
-from .game import GameError, GameStore, InactiveGame, InsufficientFunds, InvalidTransfer, UnknownUser
+from .game import (
+    ANONYMOUS_ADMIN_ID,
+    GameError,
+    GameStore,
+    InactiveGame,
+    InsufficientFunds,
+    InvalidTransfer,
+    UnknownUser,
+)
 
 LOGGER = logging.getLogger(__name__)
 _SQLITE_INTEGER_MAX = (1 << 63) - 1
@@ -202,63 +210,172 @@ async def hint_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
 
 
 async def transfer_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    chat = update.effective_chat
+    actor = update.effective_user
+    update_id = getattr(update, "update_id", None)
+    chat_id = chat.id if chat else None
+    sender_id = actor.id if actor else None
+    LOGGER.info(
+        "transfer received update_id=%s chat_id=%s sender_id=%s",
+        update_id,
+        chat_id,
+        sender_id,
+    )
     if not _is_group(update):
+        LOGGER.info("transfer rejected update_id=%s chat_id=%s reason=not_group", update_id, chat_id)
         return
     message = update.effective_message
     if not message:
+        LOGGER.info("transfer rejected update_id=%s chat_id=%s reason=missing_message", update_id, chat_id)
         return
     if message.sender_chat:
+        LOGGER.info(
+            "transfer rejected update_id=%s chat_id=%s reason=sender_is_chat sender_chat_id=%s",
+            update_id,
+            chat_id,
+            message.sender_chat.id,
+        )
         await message.reply_text("Il comando deve essere inviato da un utente Telegram, non a nome di una chat.")
         return
-    actor = update.effective_user
     if not actor:
+        LOGGER.info("transfer rejected update_id=%s chat_id=%s reason=missing_sender", update_id, chat_id)
         return
     usage = (
         "Uso: /invia @username numero_di_ArioCoin (o senza @), "
         "menziona il nome, usa un ID oppure rispondi a un messaggio con /invia numero_di_ArioCoin."
     )
+    recipient_log = None
     if len(context.args) >= 2:
         amount = _parse_positive_sqlite_integer(context.args[-1])
         is_text_mention, mentioned_id = _text_mention_recipient_id(message, context.args[-1])
         if is_text_mention:
+            recipient_source = "text_mention"
             recipient_id = mentioned_id
+            recipient_log = mentioned_id
         elif len(context.args) == 2:
             recipient_id = _parse_transfer_target(context.args[0])
+            if isinstance(recipient_id, int):
+                recipient_source = "user_id"
+                recipient_log = recipient_id
+            elif isinstance(recipient_id, str):
+                recipient_source = "username"
+                recipient_log = recipient_id
+            else:
+                recipient_source = "invalid_target"
         else:
             recipient_id = None
+            recipient_source = "invalid_arguments"
     elif len(context.args) == 1:
         replied_message = message.reply_to_message
         if not replied_message:
+            LOGGER.info(
+                "transfer rejected update_id=%s chat_id=%s sender_id=%s reason=missing_reply",
+                update_id,
+                chat_id,
+                sender_id,
+            )
             await message.reply_text(usage)
             return
         if replied_message.sender_chat:
+            LOGGER.info(
+                "transfer rejected update_id=%s chat_id=%s sender_id=%s reason=reply_to_chat recipient_chat_id=%s",
+                update_id,
+                chat_id,
+                sender_id,
+                replied_message.sender_chat.id,
+            )
             await message.reply_text("Il destinatario deve essere un utente Telegram, non una chat.")
             return
         recipient_user = replied_message.from_user
         recipient_id = (
             _parse_positive_sqlite_integer(str(recipient_user.id)) if recipient_user else None
         )
+        recipient_source = "reply"
+        recipient_log = recipient_id
         amount = _parse_positive_sqlite_integer(context.args[0])
     else:
+        LOGGER.info(
+            "transfer rejected update_id=%s chat_id=%s sender_id=%s reason=invalid_argument_count argument_count=%s",
+            update_id,
+            chat_id,
+            sender_id,
+            len(context.args),
+        )
         await message.reply_text(usage)
         return
     if recipient_id is None or amount is None:
+        LOGGER.info(
+            "transfer rejected update_id=%s chat_id=%s sender_id=%s reason=invalid_input recipient_source=%s recipient=%s amount=%s",
+            update_id,
+            chat_id,
+            sender_id,
+            recipient_source,
+            recipient_log,
+            amount,
+        )
         await message.reply_text("ID utente e importo devono essere interi positivi entro il limite SQLite.")
         return
+    LOGGER.info(
+        "transfer parsed update_id=%s chat_id=%s sender_id=%s recipient_source=%s recipient=%s amount=%s",
+        update_id,
+        chat_id,
+        sender_id,
+        recipient_source,
+        recipient_log,
+        amount,
+    )
     store = _store(context)
     try:
         result = store.transfer(
-            update.effective_chat.id,
+            chat_id,
             actor.id,
             recipient_id,
             amount,
             at=datetime.now(store.timezone),
-            event_key=str(update.update_id),
+            event_key=str(update_id),
         )
     except (GameError, InactiveGame, InsufficientFunds, InvalidTransfer, UnknownUser) as error:
+        LOGGER.info(
+            "transfer rejected update_id=%s chat_id=%s sender_id=%s recipient=%s amount=%s reason=game_error error_type=%s",
+            update_id,
+            chat_id,
+            sender_id,
+            recipient_log,
+            amount,
+            type(error).__name__,
+        )
         await message.reply_text(str(error))
         return
+    except Exception:
+        LOGGER.exception(
+            "transfer failed update_id=%s chat_id=%s sender_id=%s recipient=%s amount=%s",
+            update_id,
+            chat_id,
+            sender_id,
+            recipient_log,
+            amount,
+        )
+        raise
     recipient = result["recipient"]
+    if result.get("duplicate"):
+        LOGGER.info(
+            "transfer duplicate update_id=%s chat_id=%s sender_id=%s recipient_id=%s amount=%s",
+            update_id,
+            chat_id,
+            sender_id,
+            recipient["user_id"],
+            result["amount"],
+        )
+    else:
+        LOGGER.info(
+            "transfer completed update_id=%s chat_id=%s sender_id=%s recipient_id=%s amount=%s recipient_balance=%s",
+            update_id,
+            chat_id,
+            sender_id,
+            recipient["user_id"],
+            result["amount"],
+            recipient["balance"],
+        )
     name = f"@{recipient['username']}" if recipient["username"] else recipient["display_name"]
     await update.effective_message.reply_text(
         f"✅ Inviati {result['amount']} ArioCoin a {name} (ID: {recipient['user_id']}). "
@@ -296,7 +413,14 @@ async def capture_message(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
     message = update.effective_message
     user = update.effective_user
     chat = update.effective_chat
-    if not message or not user or not chat or chat.type not in ("group", "supergroup"):
+    if (
+        not message
+        or message.sender_chat
+        or not user
+        or user.id == ANONYMOUS_ADMIN_ID
+        or not chat
+        or chat.type not in ("group", "supergroup")
+    ):
         return
     store = _store(context)
     store.record_message(

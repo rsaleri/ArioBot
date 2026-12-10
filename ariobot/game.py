@@ -17,19 +17,20 @@ from zoneinfo import ZoneInfo
 
 LOGGER = logging.getLogger(__name__)
 _SQLITE_INTEGER_MAX = (1 << 63) - 1
+ANONYMOUS_ADMIN_ID = 1087968824
 
 
 DEFAULT_REACTIONS = (
     ("🎃", "È la reaction preferita di Mario Giordano."),
-    ("💩", "È un piccolo regalo marrone che nessuno vorrebbe trovare sotto l'albero."),
-    ("❤️", "È il simbolo che batte più forte quando qualcuno ti sta a cuore."),
-    ("🔥", "La usi quando qualcosa è davvero pazzesco: va a ruba e scotta."),
-    ("🍕", "È rotonda, si condivide volentieri e mette d'accordo quasi tutti."),
-    ("🦄", "È un cavallo leggendario con un accessorio appuntito sulla fronte."),
-    ("👏", "Due mani che si incontrano per fare i complimenti."),
-    ("🤔", "Una faccia pensierosa si chiede quale sia la risposta."),
-    ("🥶", "Quando fa molto freddo, questa faccia trema."),
-    ("🎉", "È quello che non può mancare quando c'è qualcosa da festeggiare."),
+    ("💩", "L'India."),
+    ("❤️", "Ciò che conta davvero è che le sborra qua dentro."),
+    ("🔥", "Lotta armata? Lotta armata!"),
+    ("🍕", "Da Nello è meglio."),
+    ("🦄", "Le lesbiche lo cavalcano sedendo sulla sua fronte."),
+    ("👏", "Do you want applause?"),
+    ("🤔", "Is it bait or just plain stupid?"),
+    ("🥶", "L'Europa secondo la Russia da 4 anni a questa parte."),
+    ("🎉", "È quello che si usa quando in Russia esplode qualcosa."),
 )
 
 
@@ -80,6 +81,7 @@ class GameStore:
         self._connection.row_factory = sqlite3.Row
         self._connection.execute("PRAGMA foreign_keys = ON")
         self._create_schema()
+        self._migrate_anonymous_admin()
 
     def close(self) -> None:
         with self._lock:
@@ -165,6 +167,50 @@ class GameStore:
                        substr(created_at, 1, 10)
                    ) WHERE tracking_start_day IS NULL"""
             )
+
+    def _migrate_anonymous_admin(self) -> None:
+        with self._lock, self._connection:
+            self._connection.execute(
+                "DELETE FROM messages WHERE sender_id = ?", (ANONYMOUS_ADMIN_ID,)
+            )
+            self._connection.execute(
+                "DELETE FROM transactions WHERE user_id = ?", (ANONYMOUS_ADMIN_ID,)
+            )
+            self._connection.execute(
+                "DELETE FROM users WHERE user_id = ?", (ANONYMOUS_ADMIN_ID,)
+            )
+
+            daily_rows = self._connection.execute(
+                "SELECT chat_id, day, ranking_json FROM daily_closures"
+            ).fetchall()
+            for row in daily_rows:
+                ranking = json.loads(row["ranking_json"])
+                filtered_ranking = [
+                    entry for entry in ranking if entry.get("user_id") != ANONYMOUS_ADMIN_ID
+                ]
+                if len(filtered_ranking) != len(ranking):
+                    self._connection.execute(
+                        "UPDATE daily_closures SET ranking_json = ? WHERE chat_id = ? AND day = ?",
+                        (
+                            json.dumps(filtered_ranking, ensure_ascii=False),
+                            row["chat_id"],
+                            row["day"],
+                        ),
+                    )
+
+            final_rows = self._connection.execute(
+                "SELECT chat_id, ranking_json FROM final_results"
+            ).fetchall()
+            for row in final_rows:
+                ranking = json.loads(row["ranking_json"])
+                filtered_ranking = [
+                    entry for entry in ranking if entry.get("user_id") != ANONYMOUS_ADMIN_ID
+                ]
+                if len(filtered_ranking) != len(ranking):
+                    self._connection.execute(
+                        "UPDATE final_results SET ranking_json = ? WHERE chat_id = ?",
+                        (json.dumps(filtered_ranking, ensure_ascii=False), row["chat_id"]),
+                    )
 
     def _local_datetime(self, value: datetime | None = None) -> datetime:
         value = value or datetime.now(self.timezone)
@@ -261,6 +307,8 @@ class GameStore:
         sent_at: datetime,
     ) -> None:
         """Record sender and date only; message text and media are never persisted."""
+        if user_id == ANONYMOUS_ADMIN_ID:
+            return
         local_time = self._local_datetime(sent_at)
         if not self.is_game_active(local_time):
             return

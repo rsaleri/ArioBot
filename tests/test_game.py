@@ -1,3 +1,4 @@
+import json
 import sqlite3
 import tempfile
 import unittest
@@ -38,6 +39,103 @@ class GameStoreTests(unittest.TestCase):
             row["name"] for row in self.store._connection.execute("PRAGMA table_info(messages)")
         }
         self.assertEqual(message_columns, {"chat_id", "message_id", "sender_id", "sent_at", "day"})
+
+    def test_reserved_anonymous_admin_id_cannot_be_registered(self):
+        self.store.record_message(-100, 3, 1087968824, None, "Group anonymous", self.now)
+
+        self.assertIsNone(self.store.user(-100, 1087968824))
+        message = self.store._connection.execute(
+            "SELECT 1 FROM messages WHERE chat_id = ? AND message_id = ?", (-100, 3)
+        ).fetchone()
+        self.assertIsNone(message)
+
+    def test_anonymous_admin_migration_removes_records_and_filters_snapshots_idempotently(self):
+        database = Path(self.tempdir.name) / "anonymous-migration.sqlite3"
+        seeded_store = GameStore(database, game_year=2026)
+        try:
+            seeded_store.start_game(-201, self.now)
+            seeded_store.record_message(-201, 1, 101, "realone", "Real One", self.now)
+            seeded_store.start_game(-202, self.now)
+            seeded_store.record_message(-202, 1, 202, "realtwo", "Real Two", self.now)
+            for chat_id, real_user_id in ((-201, 101), (-202, 202)):
+                with seeded_store._connection:
+                    seeded_store._connection.execute(
+                        "INSERT INTO users(chat_id, user_id, username, display_name, balance) "
+                        "VALUES (?, ?, NULL, ?, 83)",
+                        (chat_id, 1087968824, "Anonymous admin"),
+                    )
+                    seeded_store._connection.execute(
+                        "INSERT INTO messages(chat_id, message_id, sender_id, sent_at, day) "
+                        "VALUES (?, 2, 1087968824, ?, ?)",
+                        (chat_id, self.now.isoformat(), self.now.date().isoformat()),
+                    )
+                    seeded_store._connection.executemany(
+                        """INSERT INTO transactions
+                           (chat_id, user_id, kind, amount, day, event_key, reference, created_at)
+                           VALUES (?, ?, 'reaction', ?, ?, ?, NULL, ?)""",
+                        (
+                            (chat_id, 1087968824, 1, self.now.date().isoformat(), f"anon-{chat_id}", self.now.isoformat()),
+                            (chat_id, real_user_id, 2, self.now.date().isoformat(), f"real-{chat_id}", self.now.isoformat()),
+                        ),
+                    )
+                    daily_ranking = [
+                        {"user_id": 1087968824, "username": None, "display_name": "Anonymous admin", "coins": 1},
+                        {"user_id": real_user_id, "username": "real", "display_name": "Real user", "coins": 2},
+                    ]
+                    final_ranking = [
+                        {"user_id": 1087968824, "username": None, "display_name": "Anonymous admin", "balance": 83},
+                        {"user_id": real_user_id, "username": "real", "display_name": "Real user", "balance": 52},
+                    ]
+                    seeded_store._connection.execute(
+                        "INSERT INTO daily_closures(chat_id, day, ranking_json, closed_at) VALUES (?, ?, ?, ?)",
+                        (chat_id, self.now.date().isoformat(), json.dumps(daily_ranking), self.now.isoformat()),
+                    )
+                    seeded_store._connection.execute(
+                        "INSERT INTO final_results(chat_id, ranking_json, finished_at) VALUES (?, ?, ?)",
+                        (chat_id, json.dumps(final_ranking), self.now.isoformat()),
+                    )
+        finally:
+            seeded_store.close()
+
+        for _ in range(2):
+            migrated_store = GameStore(database, game_year=2026)
+            try:
+                for chat_id, real_user_id in ((-201, 101), (-202, 202)):
+                    self.assertIsNone(migrated_store.user(chat_id, 1087968824))
+                    self.assertEqual(migrated_store.user(chat_id, real_user_id)["balance"], 50)
+                    self.assertEqual(
+                        migrated_store._connection.execute(
+                            "SELECT COUNT(*) FROM messages WHERE chat_id = ? AND sender_id = 1087968824",
+                            (chat_id,),
+                        ).fetchone()[0],
+                        0,
+                    )
+                    self.assertEqual(
+                        migrated_store._connection.execute(
+                            "SELECT COUNT(*) FROM transactions WHERE chat_id = ? AND user_id = 1087968824",
+                            (chat_id,),
+                        ).fetchone()[0],
+                        0,
+                    )
+                    self.assertEqual(
+                        migrated_store._connection.execute(
+                            "SELECT COUNT(*) FROM transactions WHERE chat_id = ? AND user_id = ?",
+                            (chat_id, real_user_id),
+                        ).fetchone()[0],
+                        1,
+                    )
+                    daily_row = migrated_store._connection.execute(
+                        "SELECT ranking_json FROM daily_closures WHERE chat_id = ?", (chat_id,)
+                    ).fetchone()
+                    final_row = migrated_store._connection.execute(
+                        "SELECT ranking_json FROM final_results WHERE chat_id = ?", (chat_id,)
+                    ).fetchone()
+                    self.assertEqual(json.loads(daily_row["ranking_json"])[0]["user_id"], real_user_id)
+                    self.assertEqual(json.loads(daily_row["ranking_json"])[0]["coins"], 2)
+                    self.assertEqual(json.loads(final_row["ranking_json"])[0]["user_id"], real_user_id)
+                    self.assertEqual(json.loads(final_row["ranking_json"])[0]["balance"], 52)
+            finally:
+                migrated_store.close()
 
     def test_group_requires_explicit_start_and_restart_keeps_original_start(self):
         unstarted = Path(self.tempdir.name) / "unstarted.sqlite3"

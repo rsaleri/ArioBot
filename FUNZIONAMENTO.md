@@ -6,7 +6,7 @@ Questo documento descrive il comportamento implementato da ArioBot: come vengono
 
 1. Il bot riceve gli update Telegram secondo i permessi e le impostazioni di privacy configurati.
 2. In ciascun gruppo la partita resta inattiva finché un amministratore o il proprietario non invia `/start` durante la stagione.
-3. Dopo l'avvio, il bot registra i metadati dei messaggi e inizializza a 50 ArioCoin il saldo di chi scrive per la prima volta.
+3. Dopo l'avvio, il bot registra i metadati dei messaggi degli utenti e inizializza a 50 ArioCoin il saldo di chi scrive per la prima volta. I messaggi inviati a nome di una chat sono ignorati, anche se l'update include un utente apparente.
 4. Per ogni gruppo e giorno viene memorizzata una reaction segreta. Le modifiche a quella reaction su un messaggio registrato generano accrediti o storni per l'autore del messaggio.
 5. Alle 00:00 nel fuso configurato viene chiusa e pubblicata la classifica reaction del giorno appena concluso.
 6. Il 24 dicembre è l'ultimo giorno utile. Alle 00:00 del 25 dicembre viene chiusa la classifica del 24 e viene salvato e annunciato il risultato finale.
@@ -19,11 +19,11 @@ La partita è separata per gruppo: l'identificativo Telegram del gruppo è la ch
 
 La partita può essere avviata solo nella stagione configurata. Il periodo attivo inizia il 1 gennaio alle 00:00 e termina in modo esclusivo il 25 dicembre alle 00:00: tutto il 24 dicembre è quindi giocabile. Le date e gli orari sono valutati nel fuso orario configurato, predefinito `Europe/Rome`.
 
-Prima dell'avvio, i messaggi ordinari non creano utenti o record e le funzioni che richiedono la partita attiva non operano. Gli update reaction relativi a gruppi non avviati vengono ignorati. Per i database creati con versioni precedenti la migrazione conserva i dati già presenti, ma non considera avviati i gruppi: un amministratore deve comunque inviare `/start`. Gli utenti e i saldi preesistenti non vengono cancellati né ricalcolati.
+Prima dell'avvio, i messaggi ordinari non creano utenti o record e le funzioni che richiedono la partita attiva non operano. Gli update reaction relativi a gruppi non avviati vengono ignorati. Per i database creati con versioni precedenti la migrazione automatica elimina l'account Telegram speciale usato dagli amministratori anonimi: rimuove i relativi utenti, messaggi e transazioni e filtra tale account dalle fotografie giornaliere e finali già salvate. La migrazione è ripetibile; gli altri dati e saldi non vengono cancellati o ricalcolati. I gruppi preesistenti non vengono considerati avviati: un amministratore deve comunque inviare `/start`.
 
 ## Quando arriva un messaggio
 
-Il bot registra i messaggi di gruppo e supergruppo tramite un gestore generale. Dopo aver verificato che il gruppo sia avviato, che il messaggio ricada nella stagione e che il suo orario non preceda l'avvio, il motore:
+Il bot registra i messaggi di gruppo e supergruppo tramite un gestore generale. I messaggi con `sender_chat` (pubblicati a nome di una chat) e quelli dell'ID speciale Telegram per amministratori anonimi vengono ignorati, anche quando l'update fornisce un utente apparente. Ciò non impedisce a un amministratore anonimo di inviare `/start`. Per gli altri messaggi, dopo aver verificato che il gruppo sia avviato, che il messaggio ricada nella stagione e che il suo orario non preceda l'avvio, il motore:
 
 - associa il messaggio all'autore tramite ID Telegram;
 - aggiorna username e nome visualizzato dell'utente;
