@@ -46,6 +46,8 @@ La stagione va dal 1 gennaio alle 00:00 fino alla mezzanotte tra il 24 e il 25 d
 3. Aggiungilo al gruppo come amministratore: Telegram richiede privilegi da amministratore per consegnare gli aggiornamenti sulle reaction di gruppo. Il bot richiede gli aggiornamenti `message_reaction` e registra la modifica solo se conosce già il messaggio originale.
 4. In ciascun gruppo, un amministratore deve inviare `/start` per avviare la partita.
 
+Nei gruppi il bot risponde allo sticker associato all’emoji 💬 del set [PrliatorClub](https://t.me/addstickers/PrliatorClub), anche se la partita non è stata avviata. Per ricevere gli sticker del gruppo, disattiva la modalità privacy in BotFather come indicato sopra.
+
 Gli aggiornamenti delle reaction non sono retroattivi: messaggi precedenti all'avvio o non ricevuti dal bot non possono essere attribuiti. Le reaction anonime sono attribuite al messaggio reagito, non al partecipante che ha reagito.
 
 ## Regole e comandi

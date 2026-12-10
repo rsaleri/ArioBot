@@ -462,6 +462,19 @@ async def capture_message(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
     )
 
 
+async def sticker_response(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    message = update.effective_message
+    sticker = getattr(message, "sticker", None) if message else None
+    if (
+        not _is_group(update)
+        or not sticker
+        or getattr(sticker, "set_name", None) != "PrliatorClub"
+        or getattr(sticker, "emoji", None) != "💬"
+    ):
+        return
+    await message.reply_text("Datti una calmata, negro. Al momento sono più stupido di Emma, e ho detto tutto!")
+
+
 def _reaction_key(reaction) -> str:
     emoji = getattr(reaction, "emoji", None)
     if emoji:
@@ -582,6 +595,9 @@ def build_application(token: str, store: GameStore) -> Application:
     application.add_handler(CommandHandler("indizio", hint_command))
     application.add_handler(CommandHandler("invia", transfer_command))
     application.add_handler(CommandHandler("classifica", leaderboard_command))
+    application.add_handler(
+        MessageHandler(filters.UpdateType.MESSAGE & filters.Sticker.ALL, sticker_response)
+    )
     application.add_handler(MessageHandler(filters.ALL, capture_message), group=1)
     application.add_handler(MessageReactionHandler(reaction_update))
     application.post_init = _recover_missed_days

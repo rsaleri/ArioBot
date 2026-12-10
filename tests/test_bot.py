@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 from zoneinfo import ZoneInfo
 
+from telegram import Update
 from telegram.error import TelegramError
 
 from ariobot.bot import (
@@ -17,6 +18,7 @@ from ariobot.bot import (
     midnight_job,
     reaction_update,
     start_command,
+    sticker_response,
     transfer_command,
 )
 from ariobot.game import GameStore
@@ -724,6 +726,97 @@ class BotReactionUpdateTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(self.send_message.await_count, 0)
         self.assertEqual(self.store.user(-700, 70)["balance"], 51)
+
+
+class BotStickerResponseTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.tempdir = tempfile.TemporaryDirectory()
+        self.store = GameStore(Path(self.tempdir.name) / "game.sqlite3", game_year=2026)
+        self.application = build_application("123:TEST_TOKEN", self.store)
+
+    def tearDown(self):
+        self.store.close()
+        self.tempdir.cleanup()
+
+    async def test_prliator_club_speech_bubble_sticker_gets_a_reply_in_groups(self):
+        for chat_type in ("group", "supergroup"):
+            reply_text = AsyncMock()
+            update = SimpleNamespace(
+                effective_message=SimpleNamespace(
+                    sticker=SimpleNamespace(set_name="PrliatorClub", emoji="💬"),
+                    reply_text=reply_text,
+                ),
+                effective_chat=SimpleNamespace(type=chat_type),
+            )
+
+            await sticker_response(update, SimpleNamespace())
+
+            reply_text.assert_awaited_once_with("Datti una calmata, negro. Al momento sono più stupido di Emma, e ho detto tutto!")
+
+    async def test_other_stickers_and_private_messages_are_ignored(self):
+        cases = (
+            ("group", SimpleNamespace(set_name="OtherSet", emoji="💬")),
+            ("group", SimpleNamespace(set_name="PrliatorClub", emoji="❤️")),
+            ("group", SimpleNamespace()),
+            ("group", None),
+            ("private", SimpleNamespace(set_name="PrliatorClub", emoji="💬")),
+        )
+        for chat_type, sticker in cases:
+            reply_text = AsyncMock()
+            update = SimpleNamespace(
+                effective_message=SimpleNamespace(
+                    sticker=sticker,
+                    reply_text=reply_text,
+                ),
+                effective_chat=SimpleNamespace(type=chat_type),
+            )
+
+            await sticker_response(update, SimpleNamespace())
+
+            reply_text.assert_not_awaited()
+
+    def test_handler_only_matches_new_messages_not_edits(self):
+        handler = next(
+            handler
+            for group_handlers in self.application.handlers.values()
+            for handler in group_handlers
+            if handler.callback is sticker_response
+        )
+        message = {
+            "message_id": 1,
+            "date": 1_700_000_000,
+            "chat": {"id": -10012345, "type": "supergroup"},
+            "sticker": {
+                "file_id": "file-id",
+                "file_unique_id": "unique-id",
+                "width": 512,
+                "height": 512,
+                "is_animated": False,
+                "is_video": False,
+                "type": "regular",
+                "emoji": "💬",
+                "set_name": "PrliatorClub",
+            },
+        }
+        new_update = Update.de_json(
+            {"update_id": 1, "message": message}, self.application.bot
+        )
+        edited_update = Update.de_json(
+            {"update_id": 2, "edited_message": message}, self.application.bot
+        )
+
+        self.assertTrue(handler.check_update(new_update))
+        self.assertFalse(handler.check_update(edited_update))
+
+    def test_sticker_handler_is_separate_from_game_message_registration(self):
+        handlers = self.application.handlers
+        callbacks_by_group = {
+            group: [handler.callback for handler in group_handlers]
+            for group, group_handlers in handlers.items()
+        }
+
+        self.assertIn(sticker_response, callbacks_by_group[0])
+        self.assertIn(capture_message, callbacks_by_group[1])
 
 
 if __name__ == "__main__":
