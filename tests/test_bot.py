@@ -295,7 +295,7 @@ class BotTransferCommandTests(unittest.IsolatedAsyncioTestCase):
 
         await leaderboard_command(self.update, self.context)
 
-        self.assertEqual(self.message.reply_text.await_args.args[0], "La classifica è ancora vuota.")
+        self.assertEqual(self.message.reply_text.await_args.args[0], "Non c'è un cazzo da vedere, circolare! Negro!")
 
     async def test_transfer_command_uses_numeric_user_id(self):
         self.context.args = ["90", "12"]
@@ -676,7 +676,10 @@ class BotReactionUpdateTests(unittest.IsolatedAsyncioTestCase):
                 date=self.now,
                 message_id=2,
                 user=SimpleNamespace(
-                    id=70, username=None, first_name="Eve", last_name="Example"
+                    id=70,
+                    username=None,
+                    first_name="Zoë <Admin>",
+                    last_name='& "Friends"',
                 ),
                 actor_chat=None,
                 old_reaction=[],
@@ -687,7 +690,11 @@ class BotReactionUpdateTests(unittest.IsolatedAsyncioTestCase):
         await reaction_update(update, self.context)
 
         self.assertEqual(self.send_message.await_count, 1)
-        self.assertIn("Eve Example", self.send_message.await_args.args[1])
+        self.assertIn(
+            '<a href="tg://user?id=70">Zoë &lt;Admin&gt; &amp; &quot;Friends&quot;</a>',
+            self.send_message.await_args.args[1],
+        )
+        self.assertEqual(self.send_message.await_args.kwargs["parse_mode"], "HTML")
         self.assertEqual(self.store.user(-700, 70)["balance"], 50)
 
     async def test_non_self_or_non_daily_reaction_does_not_warn(self):

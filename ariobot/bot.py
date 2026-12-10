@@ -536,11 +536,11 @@ async def reaction_update(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         actor_user_id=user_id,
     )
     if result is None and user:
-        if user["username"]:
-            user_name = f"@{escape(user['username'])}"
+        if user.username:
+            user_name = f"@{escape(user.username)}"
         else:
             user_name = (
-                f'<a href="tg://user?id={user["id"]}">'
+                f'<a href="tg://user?id={user.id}">'
                 f'{escape(_display_name(user))}</a>'
             )
         await context.application.bot.send_message(
