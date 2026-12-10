@@ -47,7 +47,7 @@ HELP_TEXT = (
     "• Non puoi assegnarti punti reagendo ai tuoi messaggi... cioè, puoi reagire "
     "ai tuoi messaggi cercando di darti la reaction del giorno, _ma io non lo consiglio_ 😏.\n"
     "• La reaction cambia ogni giorno: usa /indizio e prova a indovinare quale potrebbe essere.\n"
-    "• Vuoi un esempio? Ma quanto sei ricchione!.\n"
+    "• Vuoi un esempio? Ma quanto sei ricchione! (in questo caso la reaction potrebbe essere una di queste 🌭, 🍌, 💅, 🦄)\n"
     "• La classifica del giorno si chiude a mezzanotte.\n\n"
     "⚙ *Comandi*\n"
     "• `/invia @username quantità` (anche senza `@`) o `/invia ID quantità`. In alternativa, "
