@@ -54,10 +54,11 @@ Gli aggiornamenti delle reaction non sono retroattivi: messaggi precedenti all'a
 
 - Ogni utente viene inizializzato con 50 ArioCoin quando il bot registra il suo primo messaggio nel gruppo; sono esclusi i messaggi inviati a nome di una chat e l'account speciale usato da Telegram per gli amministratori anonimi.
 - Prima di `/start` non vengono registrati messaggi e non è possibile usare le funzioni del gioco; dopo l'avvio, un nuovo `/start` non resetta la partita.
-- Il testo, le didascalie e i media dei messaggi non vengono salvati. SQLite conserva solo ID del gruppo e del messaggio, autore, data, profilo Telegram minimo, saldi, segreti del giorno e transazioni.
+- Il testo, le didascalie e i media dei messaggi non vengono salvati. SQLite conserva solo ID del gruppo e del messaggio, autore, data, profilo Telegram minimo, saldi, segreti del giorno, transazioni e risultati delle sfide.
 - Una reaction segreta del giorno aggiunta a un messaggio vale 1 ArioCoin per l'autore; se viene rimossa, il punto viene stornato. La reaction del giorno non si ripete in due giorni consecutivi nello stesso gruppo.
 - `/indizio`: riceve l'indovinello del giorno senza rivelare la reaction.
 - `/invia @username numero` (anche senza `@`): trasferisce ArioCoin a un utente già registrato nel gruppo. Si può anche menzionare il suo nome tramite Telegram, usare un ID Telegram noto oppure rispondere a un suo messaggio con `/invia numero`.
+- `/ruba @username numero` (anche senza `@`): avvia una sfida a tre dadi contro un utente registrato; sono supportati anche una menzione Telegram, un ID noto o una risposta al suo messaggio con `/ruba numero`. L'attaccante deve avere almeno il doppio dell'importo indicato: con 3 dadi vinti ruba l'importo, con 2 la sfida è patta, con 1 perde l'importo e con 0 perde il doppio.
 - `/classifica`: mostra i saldi correnti con gli username o, per chi non ne ha, i nomi visibili collegati al profilo Telegram; gli ID non sono mostrati.
 - `/help`: mostra le regole del gioco.
 - `/start`: avvia la partita nel gruppo; è riservato agli amministratori.

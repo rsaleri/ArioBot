@@ -17,6 +17,7 @@ from ariobot.bot import (
     leaderboard_command,
     midnight_job,
     reaction_update,
+    rob_command,
     start_command,
     sticker_response,
     transfer_command,
@@ -296,6 +297,96 @@ class BotTransferCommandTests(unittest.IsolatedAsyncioTestCase):
         await leaderboard_command(self.update, self.context)
 
         self.assertEqual(self.message.reply_text.await_args.args[0], "Non c'è un cazzo da vedere, circolare! Negro!")
+
+    async def test_rob_command_reports_dice_outcome_and_links_names_without_usernames(self):
+        self.store.record_message(-800, 4, 80, None, 'Attacker <&>', self.now)
+        self.store.record_message(-800, 5, 90, None, 'Defender <&>', self.now)
+        self.context.args = ["90", "5"]
+
+        with patch("ariobot.game.random.randint", side_effect=[6, 5, 4, 3, 2, 1]):
+            await rob_command(self.update, self.context)
+
+        self.assertEqual(self.store.user(-800, 80)["balance"], 55)
+        self.assertEqual(self.store.user(-800, 90)["balance"], 45)
+        text = self.message.reply_text.await_args.args[0]
+        self.assertIn('<a href="tg://user?id=80">Attacker &lt;&amp;&gt;</a>', text)
+        self.assertIn('<a href="tg://user?id=90">Defender &lt;&amp;&gt;</a>', text)
+        self.assertIn("6, 5, 4", text)
+        self.assertIn("3, 2, 1", text)
+        self.assertIn("Vittoria", text)
+        self.assertEqual(self.message.reply_text.await_args.kwargs["parse_mode"], "HTML")
+
+    async def test_rob_command_reports_insufficient_attacker_funds_without_rolling(self):
+        with self.store._connection:
+            self.store._connection.execute(
+                "UPDATE users SET balance = 9 WHERE chat_id = -800 AND user_id = 80"
+            )
+        self.context.args = ["90", "5"]
+
+        with patch("ariobot.game.random.randint") as randint:
+            await rob_command(self.update, self.context)
+
+        self.assertIn("Non hai abbastanza fondi", self.message.reply_text.await_args.args[0])
+        self.assertFalse(randint.called)
+
+    async def test_rob_command_repeats_saved_result_for_duplicate_update(self):
+        self.context.args = ["90", "5"]
+        with patch("ariobot.game.random.randint", side_effect=[3, 2, 1, 6, 5, 4]):
+            await rob_command(self.update, self.context)
+        first_message = self.message.reply_text.await_args.args[0]
+        first_balances = (self.store.user(-800, 80)["balance"], self.store.user(-800, 90)["balance"])
+
+        self.message.reply_text.reset_mock()
+        with patch("ariobot.game.random.randint", side_effect=AssertionError("must not roll again")):
+            await rob_command(self.update, self.context)
+
+        self.assertEqual(self.message.reply_text.await_args.args[0], first_message)
+        self.assertEqual(
+            (self.store.user(-800, 80)["balance"], self.store.user(-800, 90)["balance"]),
+            first_balances,
+        )
+
+    async def test_rob_command_accepts_username_reply_and_text_mention(self):
+        cases = (
+            (["recipient", "5"], None, None, 91),
+            (["5"], SimpleNamespace(sender_chat=None, from_user=SimpleNamespace(id=90)), None, 90),
+            (["No", "Username", "5"], None, "text_mention", 90),
+        )
+        for args, reply_to, mention, recipient_id in cases:
+            with self.subTest(recipient_id=recipient_id, mention=mention):
+                self.context.args = args
+                self.message.reply_to_message = reply_to
+                self.message.entities = []
+                self.message.text = "/ruba " + " ".join(args)
+                if mention:
+                    mention_start = len("/ruba ".encode("utf-16-le")) // 2
+                    mention_length = len("No Username".encode("utf-16-le")) // 2
+                    self.message.entities = [
+                        SimpleNamespace(type="bot_command", offset=0, length=5),
+                        SimpleNamespace(
+                            type="text_mention",
+                            offset=mention_start,
+                            length=mention_length,
+                            user=SimpleNamespace(id=recipient_id),
+                        ),
+                    ]
+                with patch("ariobot.game.random.randint", side_effect=[6, 5, 2, 5, 4, 3]):
+                    await rob_command(self.update, self.context)
+                self.assertIn("Patta", self.message.reply_text.await_args.args[0])
+                self.update.update_id += 1
+                self.message.reply_text.reset_mock()
+
+    async def test_rob_command_is_registered(self):
+        application = build_application("123:TEST_TOKEN", self.store)
+
+        handler = next(
+            handler
+            for group_handlers in application.handlers.values()
+            for handler in group_handlers
+            if getattr(handler, "commands", None) == {"ruba"}
+        )
+
+        self.assertIs(handler.callback, rob_command)
 
     async def test_transfer_command_uses_numeric_user_id(self):
         self.context.args = ["90", "12"]

@@ -142,6 +142,19 @@ class GameStore:
                 );
                 CREATE INDEX IF NOT EXISTS transactions_day_idx
                     ON transactions(chat_id, day, kind);
+                CREATE TABLE IF NOT EXISTS robberies (
+                    chat_id INTEGER NOT NULL REFERENCES groups(chat_id),
+                    event_key TEXT NOT NULL,
+                    attacker_id INTEGER NOT NULL,
+                    defender_id INTEGER NOT NULL,
+                    amount INTEGER NOT NULL,
+                    attacker_dice TEXT NOT NULL,
+                    defender_dice TEXT NOT NULL,
+                    wins INTEGER NOT NULL,
+                    outcome TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    PRIMARY KEY (chat_id, event_key)
+                );
                 CREATE TABLE IF NOT EXISTS daily_closures (
                     chat_id INTEGER NOT NULL REFERENCES groups(chat_id),
                     day TEXT NOT NULL,
@@ -566,6 +579,38 @@ class GameStore:
             row = self._user_row(chat_id, user_id)
             return self._user_dict(row) if row else None
 
+    def _resolve_recipient_id(self, chat_id: int, recipient_id: int | str) -> int:
+        if isinstance(recipient_id, int) and not isinstance(recipient_id, bool):
+            if recipient_id <= 0 or recipient_id > _SQLITE_INTEGER_MAX:
+                raise InvalidTransfer("Indica un ID Telegram valido per il destinatario.")
+            recipient = self._connection.execute(
+                "SELECT user_id FROM users WHERE chat_id = ? AND user_id = ?",
+                (chat_id, recipient_id),
+            ).fetchone()
+            if not recipient:
+                raise UnknownUser(
+                    f"L'utente con ID Telegram {recipient_id} non è ancora registrato in questo gruppo."
+                )
+            return recipient["user_id"]
+        if isinstance(recipient_id, str):
+            recipient_username = recipient_id.removeprefix("@").strip()
+            if not recipient_username:
+                raise InvalidTransfer("Indica uno username o un ID Telegram valido per il destinatario.")
+            matches = self._connection.execute(
+                "SELECT user_id FROM users WHERE chat_id = ? AND username = ? COLLATE NOCASE",
+                (chat_id, recipient_username),
+            ).fetchall()
+            if not matches:
+                raise UnknownUser(
+                    f"@{recipient_username} non è ancora registrato in questo gruppo."
+                )
+            if len(matches) > 1:
+                raise AmbiguousUser(
+                    f"@{recipient_username} corrisponde a più partecipanti: usa una risposta o l'ID Telegram."
+                )
+            return matches[0]["user_id"]
+        raise InvalidTransfer("Indica uno username o un ID Telegram valido per il destinatario.")
+
     def transfer(
         self,
         chat_id: int,
@@ -582,13 +627,11 @@ class GameStore:
             or amount > _SQLITE_INTEGER_MAX
         ):
             raise InvalidTransfer("Oh, ma sai come funzionano i numeri?")
-        recipient_username = None
         if isinstance(recipient_id, int) and not isinstance(recipient_id, bool):
             if recipient_id <= 0 or recipient_id > _SQLITE_INTEGER_MAX:
                 raise InvalidTransfer("Indica un ID Telegram valido per il destinatario.")
         elif isinstance(recipient_id, str):
-            recipient_username = recipient_id.removeprefix("@").strip()
-            if not recipient_username:
+            if not recipient_id.removeprefix("@").strip():
                 raise InvalidTransfer("Indica uno username o un ID Telegram valido per il destinatario.")
         else:
             raise InvalidTransfer("Indica uno username o un ID Telegram valido per il destinatario.")
@@ -597,30 +640,7 @@ class GameStore:
         event_key = event_key or str(uuid.uuid4())
         local_time = self._local_datetime(at)
         with self._lock, self._connection:
-            if recipient_username is not None:
-                matches = self._connection.execute(
-                    "SELECT user_id FROM users WHERE chat_id = ? AND username = ? COLLATE NOCASE",
-                    (chat_id, recipient_username),
-                ).fetchall()
-                if not matches:
-                    raise UnknownUser(
-                        f"@{recipient_username} non è ancora registrato in questo gruppo."
-                    )
-                if len(matches) > 1:
-                    raise AmbiguousUser(
-                        f"@{recipient_username} corrisponde a più partecipanti: usa una risposta o l'ID Telegram."
-                    )
-                recipient_id = matches[0]["user_id"]
-            else:
-                prior = self._connection.execute(
-                    "SELECT user_id FROM users WHERE chat_id = ? AND user_id = ?",
-                    (chat_id, recipient_id),
-                ).fetchone()
-                if not prior:
-                    raise UnknownUser(
-                        f"L'utente con ID Telegram {recipient_id} non è ancora registrato in questo gruppo."
-                    )
-                recipient_id = prior["user_id"]
+            recipient_id = self._resolve_recipient_id(chat_id, recipient_id)
             if recipient_id == sender_id:
                 raise InvalidTransfer("Ma stai bene? Devo iniziare a trattenere una commissione?")
             sender = self._user_row(chat_id, sender_id)
@@ -657,6 +677,152 @@ class GameStore:
             )
             updated_recipient = self._user_row(chat_id, recipient_id)
             return {"recipient": self._user_dict(updated_recipient), "amount": amount, "duplicate": False}
+
+    def rob(
+        self,
+        chat_id: int,
+        attacker_id: int,
+        defender_id: int | str,
+        amount: int,
+        at: datetime | None = None,
+        event_key: str | None = None,
+    ) -> dict:
+        if (
+            not isinstance(amount, int)
+            or isinstance(amount, bool)
+            or amount <= 0
+            or amount > _SQLITE_INTEGER_MAX // 2
+        ):
+            raise InvalidTransfer("L'importo deve essere positivo e il doppio deve rientrare nel limite SQLite.")
+        if isinstance(defender_id, int) and not isinstance(defender_id, bool):
+            if defender_id <= 0 or defender_id > _SQLITE_INTEGER_MAX:
+                raise InvalidTransfer("Negro, non ho capito chi vuoi derubare...")
+        elif isinstance(defender_id, str):
+            if not defender_id.removeprefix("@").strip():
+                raise InvalidTransfer("Negro, davvero, non ho capito chi vuoi derubare...")
+        else:
+            raise InvalidTransfer("Allora negro, capiamoci, non capisco chi cazzo vorresti derubare...")
+        event_key = event_key or str(uuid.uuid4())
+        local_time = self._local_datetime(at)
+        with self._lock, self._connection:
+            existing = self._connection.execute(
+                "SELECT * FROM robberies WHERE chat_id = ? AND event_key = ?",
+                (chat_id, event_key),
+            ).fetchone()
+            if existing:
+                attacker = self._user_row(chat_id, existing["attacker_id"])
+                defender = self._user_row(chat_id, existing["defender_id"])
+                return {
+                    "attacker": self._user_dict(attacker),
+                    "defender": self._user_dict(defender),
+                    "amount": existing["amount"],
+                    "attacker_dice": json.loads(existing["attacker_dice"]),
+                    "defender_dice": json.loads(existing["defender_dice"]),
+                    "wins": existing["wins"],
+                    "outcome": existing["outcome"],
+                    "duplicate": True,
+                }
+
+            if not self.is_group_active(chat_id, at):
+                raise InactiveGame("Cazzo vuoi, negro?")
+            defender_id = self._resolve_recipient_id(chat_id, defender_id)
+            if defender_id == attacker_id:
+                raise InvalidTransfer("Non puoi sfidare te stesso, genio.")
+            attacker = self._user_row(chat_id, attacker_id)
+            defender = self._user_row(chat_id, defender_id)
+            if not attacker or not defender:
+                raise UnknownUser("Entrambi i negri devono essere registrati in questo gruppo.")
+            double_amount = amount * 2
+            if attacker["balance"] < double_amount:
+                raise InsufficientFunds(
+                    "Sei troppo povero, negro! Per affrontare il rischio di una disfatta devi avere "
+                    f"almeno {double_amount} ArioCoin."
+                )
+            if defender["balance"] < amount:
+                raise InsufficientFunds(
+                    "Negro, stai tentando di cavare sangue da una rapa..."
+                )
+            if attacker["balance"] > _SQLITE_INTEGER_MAX - amount:
+                raise InvalidTransfer("Mi spiace negro, ma se il colpo ti andasse a buon fine avresti più ArioCoin di quelli che posso contare, cazzo!")
+            if defender["balance"] > _SQLITE_INTEGER_MAX - double_amount:
+                raise InvalidTransfer("Ohi mongoplettico, sai che se la perdi male la vittima fa campare di rendita pure i suoi pronipoti? Calati di meno!")
+
+            attacker_dice = sorted((random.randint(1, 6) for _ in range(3)), reverse=True)
+            defender_dice = sorted((random.randint(1, 6) for _ in range(3)), reverse=True)
+            wins = sum(
+                attacker_roll > defender_roll
+                for attacker_roll, defender_roll in zip(attacker_dice, defender_dice)
+            )
+            outcome = {3: "vittoria", 2: "patta", 1: "perdita", 0: "disfatta"}[wins]
+            transfer_amount = amount if wins in (3, 1) else double_amount if wins == 0 else 0
+            if transfer_amount:
+                payer_id, payee_id = (
+                    (defender_id, attacker_id) if wins == 3 else (attacker_id, defender_id)
+                )
+                day_text = local_time.date().isoformat()
+                self._connection.execute(
+                    "UPDATE users SET balance = balance - ? WHERE chat_id = ? AND user_id = ?",
+                    (transfer_amount, chat_id, payer_id),
+                )
+                self._connection.execute(
+                    "UPDATE users SET balance = balance + ? WHERE chat_id = ? AND user_id = ?",
+                    (transfer_amount, chat_id, payee_id),
+                )
+                self._connection.executemany(
+                    """INSERT INTO transactions
+                       (chat_id, user_id, kind, amount, day, event_key, reference, created_at)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (
+                        (
+                            chat_id,
+                            payer_id,
+                            "robbery_out",
+                            -transfer_amount,
+                            day_text,
+                            f"robbery:{chat_id}:{event_key}:out",
+                            str(payee_id),
+                            local_time.isoformat(),
+                        ),
+                        (
+                            chat_id,
+                            payee_id,
+                            "robbery_in",
+                            transfer_amount,
+                            day_text,
+                            f"robbery:{chat_id}:{event_key}:in",
+                            str(payer_id),
+                            local_time.isoformat(),
+                        ),
+                    ),
+                )
+            self._connection.execute(
+                """INSERT INTO robberies
+                   (chat_id, event_key, attacker_id, defender_id, amount,
+                    attacker_dice, defender_dice, wins, outcome, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    chat_id,
+                    event_key,
+                    attacker_id,
+                    defender_id,
+                    amount,
+                    json.dumps(attacker_dice),
+                    json.dumps(defender_dice),
+                    wins,
+                    outcome,
+                    local_time.isoformat(),
+                ),
+            )
+            return {
+                "attacker": self._user_dict(self._user_row(chat_id, attacker_id)),
+                "defender": self._user_dict(self._user_row(chat_id, defender_id)),
+                "amount": amount,
+                "attacker_dice": attacker_dice,
+                "defender_dice": defender_dice,
+                "wins": wins,
+                "outcome": outcome,
+                "duplicate": False,
+            }
 
     def _daily_ranking(self, connection: sqlite3.Connection, chat_id: int, day_text: str) -> list[dict]:
         rows = connection.execute(

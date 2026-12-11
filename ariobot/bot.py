@@ -53,8 +53,15 @@ HELP_TEXT = (
     "• `/invia @username quantità` (anche senza `@`) o `/invia ID quantità`. In alternativa, "
     "rispondi a un messaggio del destinatario con `/invia quantità`. Così puoi convincere "
     "qualcuno a darti ragione comprandone l'appoggio.\n"
+    "• `/ruba @username quantità` (anche senza `@`) o `/ruba ID quantità`; puoi anche "
+    "usare una menzione o rispondere a un messaggio con `/ruba quantità`. Fa partire una sfida a dadi in stile Risiko spiegata più sotto.\n"
     "• `/classifica` mostra i saldi e gli username o nomi cliccabili.\n"
     "• `/help` mostra queste informazioni.\n\n"
+    "🎲 *Sfida a dadi* "
+    "• vittoria se i 3 dadi dell'attaccante battono i 3 del difensore (la somma indicata viene vinta dall'attaccante) \n"
+    "• patta se solo 2 dadi dell'attaccante battono quelli del difensore (nessun ArioCoin passa di mano)\n"
+    "• perdita se un solo dado dell'attaccante batte quelli del difensore (l'attaccante perde la somma indicata a favore del difensore)\n"
+    "• disfatta se nessun dado dell'attaccante batte il difensore (l'attaccante perde il doppio della somma indicata a favore del difensore)\n\n"
     "🏁 *Fine partita*\n"
     "Il gioco termina alla mezzanotte tra il 24 e il 25 dicembre: vince chi ha più ArioCoin."
     "\n\n\nNO NON SONO TAGGABILE PER RIASSUMERTI QUELLO CHE NON HAI VOGLIA DI LEGGERE, NEGRO ANALFABETA!"
@@ -71,6 +78,15 @@ def _is_group(update: Update) -> bool:
 
 def _display_name(user) -> str:
     return " ".join(part for part in (user.first_name, user.last_name) if part) or user.username or str(user.id)
+
+
+def _html_user_name(user: dict) -> str:
+    if user["username"]:
+        return f"@{escape(user['username'])}"
+    return (
+        f'<a href="tg://user?id={user["user_id"]}">'
+        f'{escape(user["display_name"])}</a>'
+    )
 
 
 def _parse_positive_sqlite_integer(value: str) -> int | None:
@@ -229,28 +245,36 @@ async def hint_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     await update.effective_message.reply_text(f"🕵️ Indizio di oggi: {hint}")
 
 
-async def transfer_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+async def _money_command(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+    operation: str,
+) -> None:
+    command_name = "transfer" if operation == "transfer" else "robbery"
+    command_text = "invia" if operation == "transfer" else "ruba"
     chat = update.effective_chat
     actor = update.effective_user
     update_id = getattr(update, "update_id", None)
     chat_id = chat.id if chat else None
     sender_id = actor.id if actor else None
     LOGGER.info(
-        "transfer received update_id=%s chat_id=%s sender_id=%s",
+        "%s received update_id=%s chat_id=%s sender_id=%s",
+        command_name,
         update_id,
         chat_id,
         sender_id,
     )
     if not _is_group(update):
-        LOGGER.info("transfer rejected update_id=%s chat_id=%s reason=not_group", update_id, chat_id)
+        LOGGER.info("%s rejected update_id=%s chat_id=%s reason=not_group", command_name, update_id, chat_id)
         return
     message = update.effective_message
     if not message:
-        LOGGER.info("transfer rejected update_id=%s chat_id=%s reason=missing_message", update_id, chat_id)
+        LOGGER.info("%s rejected update_id=%s chat_id=%s reason=missing_message", command_name, update_id, chat_id)
         return
     if message.sender_chat:
         LOGGER.info(
-            "transfer rejected update_id=%s chat_id=%s reason=sender_is_chat sender_chat_id=%s",
+            "%s rejected update_id=%s chat_id=%s reason=sender_is_chat sender_chat_id=%s",
+            command_name,
             update_id,
             chat_id,
             message.sender_chat.id,
@@ -258,12 +282,12 @@ async def transfer_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         await message.reply_text("Oh, scemopagliaccio, questo è un gioco a cui partecipano gli utenti, non le chat! Ma guarda te 'sti negri...")
         return
     if not actor:
-        LOGGER.info("transfer rejected update_id=%s chat_id=%s reason=missing_sender", update_id, chat_id)
+        LOGGER.info("%s rejected update_id=%s chat_id=%s reason=missing_sender", command_name, update_id, chat_id)
         return
     usage = (
         "Allora lelo, ora te lo rispiego piano piano per venire incontro alle tue facoltà mentali.\n"
-        "Il comando è: /invia @username (con o senza @, dipende se il destinatario ce l'ha) numero_di_ArioCoin_da_inviare\n"
-        "Oppure rispondi a un suo messaggio con /invia numero_di_ArioCoin_da_inviare senza dover specificare il nome.\n"
+        f"Il comando è: /{command_text} @username (con o senza @, dipende se il destinatario ce l'ha) numero_di_ArioCoin\n"
+        f"Oppure rispondi a un suo messaggio con /{command_text} numero_di_ArioCoin senza dover specificare il nome.\n"
         "Ce la facciamo o ti serve un PowerPoint?"
     )
     recipient_log = None
@@ -291,7 +315,8 @@ async def transfer_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         replied_message = message.reply_to_message
         if not replied_message:
             LOGGER.info(
-                "transfer rejected update_id=%s chat_id=%s sender_id=%s reason=missing_reply",
+                "%s rejected update_id=%s chat_id=%s sender_id=%s reason=missing_reply",
+                command_name,
                 update_id,
                 chat_id,
                 sender_id,
@@ -300,7 +325,8 @@ async def transfer_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             return
         if replied_message.sender_chat:
             LOGGER.info(
-                "transfer rejected update_id=%s chat_id=%s sender_id=%s reason=reply_to_chat recipient_chat_id=%s",
+                "%s rejected update_id=%s chat_id=%s sender_id=%s reason=reply_to_chat recipient_chat_id=%s",
+                command_name,
                 update_id,
                 chat_id,
                 sender_id,
@@ -317,7 +343,8 @@ async def transfer_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         amount = _parse_positive_sqlite_integer(context.args[0])
     else:
         LOGGER.info(
-            "transfer rejected update_id=%s chat_id=%s sender_id=%s reason=invalid_argument_count argument_count=%s",
+            "%s rejected update_id=%s chat_id=%s sender_id=%s reason=invalid_argument_count argument_count=%s",
+            command_name,
             update_id,
             chat_id,
             sender_id,
@@ -327,7 +354,8 @@ async def transfer_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         return
     if recipient_id is None or amount is None:
         LOGGER.info(
-            "transfer rejected update_id=%s chat_id=%s sender_id=%s reason=invalid_input recipient_source=%s recipient=%s amount=%s",
+            "%s rejected update_id=%s chat_id=%s sender_id=%s reason=invalid_input recipient_source=%s recipient=%s amount=%s",
+            command_name,
             update_id,
             chat_id,
             sender_id,
@@ -338,7 +366,8 @@ async def transfer_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         await message.reply_text("Seeeeeeeee vabbé... È arrivato il capo dei negri è arrivato...")
         return
     LOGGER.info(
-        "transfer parsed update_id=%s chat_id=%s sender_id=%s recipient_source=%s recipient=%s amount=%s",
+        "%s parsed update_id=%s chat_id=%s sender_id=%s recipient_source=%s recipient=%s amount=%s",
+        command_name,
         update_id,
         chat_id,
         sender_id,
@@ -348,17 +377,28 @@ async def transfer_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -
     )
     store = _store(context)
     try:
-        result = store.transfer(
-            chat_id,
-            actor.id,
-            recipient_id,
-            amount,
-            at=datetime.now(store.timezone),
-            event_key=str(update_id),
-        )
+        if operation == "transfer":
+            result = store.transfer(
+                chat_id,
+                actor.id,
+                recipient_id,
+                amount,
+                at=datetime.now(store.timezone),
+                event_key=str(update_id),
+            )
+        else:
+            result = store.rob(
+                chat_id,
+                actor.id,
+                recipient_id,
+                amount,
+                at=datetime.now(store.timezone),
+                event_key=str(update_id),
+            )
     except (GameError, InactiveGame, InsufficientFunds, InvalidTransfer, UnknownUser) as error:
         LOGGER.info(
-            "transfer rejected update_id=%s chat_id=%s sender_id=%s recipient=%s amount=%s reason=game_error error_type=%s",
+            "%s rejected update_id=%s chat_id=%s sender_id=%s recipient=%s amount=%s reason=game_error error_type=%s",
+            command_name,
             update_id,
             chat_id,
             sender_id,
@@ -370,7 +410,8 @@ async def transfer_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         return
     except Exception:
         LOGGER.exception(
-            "transfer failed update_id=%s chat_id=%s sender_id=%s recipient=%s amount=%s",
+            "%s failed update_id=%s chat_id=%s sender_id=%s recipient=%s amount=%s",
+            command_name,
             update_id,
             chat_id,
             sender_id,
@@ -378,10 +419,11 @@ async def transfer_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             amount,
         )
         raise
-    recipient = result["recipient"]
+    recipient = result["recipient"] if operation == "transfer" else result["defender"]
     if result.get("duplicate"):
         LOGGER.info(
-            "transfer duplicate update_id=%s chat_id=%s sender_id=%s recipient_id=%s amount=%s",
+            "%s duplicate update_id=%s chat_id=%s sender_id=%s recipient_id=%s amount=%s",
+            command_name,
             update_id,
             chat_id,
             sender_id,
@@ -390,7 +432,8 @@ async def transfer_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         )
     else:
         LOGGER.info(
-            "transfer completed update_id=%s chat_id=%s sender_id=%s recipient_id=%s amount=%s recipient_balance=%s",
+            "%s completed update_id=%s chat_id=%s sender_id=%s recipient_id=%s amount=%s recipient_balance=%s",
+            command_name,
             update_id,
             chat_id,
             sender_id,
@@ -398,18 +441,39 @@ async def transfer_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             result["amount"],
             recipient["balance"],
         )
-    if recipient["username"]:
-        name = f"@{escape(recipient['username'])}"
-    else:
-        name = (
-            f'<a href="tg://user?id={recipient["user_id"]}">'
-            f'{escape(recipient["display_name"])}</a>'
+    if operation == "transfer":
+        await update.effective_message.reply_text(
+            f"✅ Inviati {result['amount']} ArioCoin a {_html_user_name(recipient)}. "
+            f"Saldo destinatario: {recipient['balance']}.",
+            parse_mode="HTML",
         )
+        return
+
+    attacker_name = _html_user_name(result["attacker"])
+    defender_name = _html_user_name(result["defender"])
+    outcome_messages = {
+        "vittoria": f"L'attaccante ruba {result['amount']} ArioCoin.",
+        "patta": "Patta: non succede nulla.",
+        "perdita": f"L'attaccante perde {result['amount']} ArioCoin.",
+        "disfatta": f"L'attaccante perde {result['amount'] * 2} ArioCoin.",
+    }
     await update.effective_message.reply_text(
-        f"✅ Inviati {result['amount']} ArioCoin a {name}. "
-        f"Saldo destinatario: {recipient['balance']}.",
-        parse_mode = "HTML"
+        f"🎲 Sfida tra {attacker_name} (attaccante) e {defender_name} (attaccato)\n"
+        f"Dadi attaccante: {', '.join(map(str, result['attacker_dice']))}\n"
+        f"Dadi attaccato: {', '.join(map(str, result['defender_dice']))}\n"
+        f"Risultato: <b>{result['outcome'].capitalize()}</b>. {outcome_messages[result['outcome']]}\n"
+        f"Saldi — attaccante: {result['attacker']['balance']}, "
+        f"attaccato: {result['defender']['balance']} ArioCoin.",
+        parse_mode="HTML",
     )
+
+
+async def transfer_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    await _money_command(update, context, "transfer")
+
+
+async def rob_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    await _money_command(update, context, "robbery")
 
 
 async def leaderboard_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -594,6 +658,7 @@ def build_application(token: str, store: GameStore) -> Application:
     application.add_handler(CommandHandler("help", help_command))
     application.add_handler(CommandHandler("indizio", hint_command))
     application.add_handler(CommandHandler("invia", transfer_command))
+    application.add_handler(CommandHandler("ruba", rob_command))
     application.add_handler(CommandHandler("classifica", leaderboard_command))
     application.add_handler(
         MessageHandler(filters.UpdateType.MESSAGE & filters.Sticker.ALL, sticker_response)

@@ -4,6 +4,7 @@ import tempfile
 import unittest
 from datetime import date, datetime, timedelta
 from pathlib import Path
+from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
 from ariobot.game import (
@@ -185,6 +186,11 @@ class GameStoreTests(unittest.TestCase):
             self.assertFalse(store.is_group_started(-102))
             self.assertEqual(store.user(-102, 12)["balance"], 83)
             self.assertEqual(store.group_chat_ids(), [])
+            self.assertIsNotNone(
+                store._connection.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'robberies'"
+                ).fetchone()
+            )
         finally:
             store.close()
 
@@ -389,6 +395,147 @@ class GameStoreTests(unittest.TestCase):
         self.store.record_message(-100, 4, 30, "newbob", "Another Bob", self.now)
         with self.assertRaises(AmbiguousUser):
             self.store.transfer(-100, 10, "newbob", 1, at=self.now)
+
+    def test_robbery_outcomes_apply_the_expected_transfers(self):
+        cases = (
+            ([6, 5, 4], [3, 2, 1], "vittoria", 55, 45),
+            ([6, 5, 2], [5, 4, 3], "patta", 50, 50),
+            ([6, 2, 1], [5, 4, 3], "perdita", 45, 55),
+            ([3, 2, 1], [6, 5, 4], "disfatta", 40, 60),
+        )
+        for index, (attacker_dice, defender_dice, outcome, attacker_balance, defender_balance) in enumerate(cases):
+            with self.subTest(outcome=outcome):
+                with self.store._connection:
+                    self.store._connection.execute(
+                        "UPDATE users SET balance = 50 WHERE chat_id = -100"
+                    )
+                rolls = attacker_dice + defender_dice
+                with patch("ariobot.game.random.randint", side_effect=rolls):
+                    result = self.store.rob(-100, 10, 20, 5, at=self.now, event_key=f"rob-{index}")
+
+                self.assertEqual(result["outcome"], outcome)
+                self.assertEqual(result["attacker_dice"], sorted(attacker_dice, reverse=True))
+                self.assertEqual(result["defender_dice"], sorted(defender_dice, reverse=True))
+                self.assertEqual(result["wins"], {"vittoria": 3, "patta": 2, "perdita": 1, "disfatta": 0}[outcome])
+                self.assertEqual(self.store.user(-100, 10)["balance"], attacker_balance)
+                self.assertEqual(self.store.user(-100, 20)["balance"], defender_balance)
+
+    def test_robbery_ties_count_as_defender_wins(self):
+        with patch("ariobot.game.random.randint", side_effect=[6, 5, 4, 6, 5, 3]):
+            result = self.store.rob(-100, 10, 20, 5, at=self.now, event_key="rob-tie")
+
+        self.assertEqual(result["wins"], 1)
+        self.assertEqual(result["outcome"], "perdita")
+        self.assertEqual(self.store.user(-100, 10)["balance"], 45)
+        self.assertEqual(self.store.user(-100, 20)["balance"], 55)
+
+    def test_robbery_ties_in_each_position_and_all_ties_favor_the_defender(self):
+        cases = (
+            ([2, 6, 4], [1, 6, 3], [6, 4, 2], [6, 3, 1], 2, "patta", 50, 50),
+            ([2, 6, 4], [1, 5, 4], [6, 4, 2], [5, 4, 1], 2, "patta", 50, 50),
+            ([2, 6, 5], [2, 5, 4], [6, 5, 2], [5, 4, 2], 2, "patta", 50, 50),
+            ([5, 3, 1], [5, 3, 1], [5, 3, 1], [5, 3, 1], 0, "disfatta", 40, 60),
+            ([4, 6, 2], [5, 6, 3], [6, 4, 2], [6, 5, 3], 0, "disfatta", 40, 60),
+        )
+        for index, (attacker_rolls, defender_rolls, attacker_dice, defender_dice,
+                    wins, outcome, attacker_balance, defender_balance) in enumerate(cases):
+            with self.subTest(attacker_rolls=attacker_rolls, defender_rolls=defender_rolls):
+                with self.store._connection:
+                    self.store._connection.execute(
+                        "UPDATE users SET balance = 50 WHERE chat_id = -100"
+                    )
+                with patch(
+                    "ariobot.game.random.randint",
+                    side_effect=attacker_rolls + defender_rolls,
+                ):
+                    result = self.store.rob(
+                        -100, 10, 20, 5, at=self.now, event_key=f"rob-tie-position-{index}"
+                    )
+
+                self.assertEqual(result["attacker_dice"], attacker_dice)
+                self.assertEqual(result["defender_dice"], defender_dice)
+                self.assertEqual(result["wins"], wins)
+                self.assertEqual(result["outcome"], outcome)
+                self.assertEqual(self.store.user(-100, 10)["balance"], attacker_balance)
+                self.assertEqual(self.store.user(-100, 20)["balance"], defender_balance)
+
+    def test_robbery_checks_both_possible_stakes_before_rolling(self):
+        with patch("ariobot.game.random.randint") as randint:
+            with self.assertRaises(InsufficientFunds):
+                self.store.rob(-100, 10, 20, 26, at=self.now, event_key="rob-too-poor")
+            self.assertFalse(randint.called)
+
+        with self.store._connection:
+            self.store._connection.execute(
+                "UPDATE users SET balance = 4 WHERE chat_id = -100 AND user_id = 20"
+            )
+        with patch("ariobot.game.random.randint") as randint:
+            with self.assertRaises(InsufficientFunds):
+                self.store.rob(-100, 10, 20, 5, at=self.now, event_key="rob-defender-poor")
+            self.assertFalse(randint.called)
+
+    def test_robbery_rejects_non_distinct_users_invalid_amount_and_balance_overflow(self):
+        with self.assertRaises(InvalidTransfer):
+            self.store.rob(-100, 10, 10, 5, at=self.now)
+        with self.assertRaises(InvalidTransfer):
+            self.store.rob(-100, 10, 20, 2**62, at=self.now)
+
+        with self.store._connection:
+            self.store._connection.execute(
+                "UPDATE users SET balance = ? WHERE chat_id = -100 AND user_id = 20",
+                (2**63 - 2,),
+            )
+        with patch("ariobot.game.random.randint", side_effect=[6, 2, 1, 5, 4, 3]):
+            with self.assertRaises(InvalidTransfer):
+                self.store.rob(-100, 10, 20, 5, at=self.now, event_key="rob-overflow")
+        self.assertEqual(self.store.user(-100, 10)["balance"], 50)
+        self.assertEqual(self.store.user(-100, 20)["balance"], 2**63 - 2)
+        self.assertIsNone(
+            self.store._connection.execute(
+                "SELECT 1 FROM robberies WHERE chat_id = -100 AND event_key = 'rob-overflow'"
+            ).fetchone()
+        )
+
+    def test_robbery_duplicate_returns_original_rolls_without_applying_again(self):
+        with patch("ariobot.game.random.randint", side_effect=[6, 5, 4, 3, 2, 1]):
+            first = self.store.rob(-100, 10, 20, 5, at=self.now, event_key="rob-duplicate")
+
+        with patch("ariobot.game.random.randint", side_effect=AssertionError("must not roll again")):
+            duplicate = self.store.rob(
+                -100,
+                10,
+                20,
+                5,
+                at=self.now.replace(year=self.now.year + 1),
+                event_key="rob-duplicate",
+            )
+
+        self.assertTrue(duplicate["duplicate"])
+        self.assertEqual(duplicate["attacker_dice"], first["attacker_dice"])
+        self.assertEqual(duplicate["defender_dice"], first["defender_dice"])
+        self.assertEqual(duplicate["outcome"], first["outcome"])
+        self.assertEqual(self.store.user(-100, 10)["balance"], 55)
+        self.assertEqual(self.store.user(-100, 20)["balance"], 45)
+
+    def test_robbery_rolls_and_balance_changes_roll_back_together_on_storage_error(self):
+        with self.store._connection:
+            self.store._connection.execute(
+                """CREATE TRIGGER reject_robbery BEFORE INSERT ON robberies
+                   BEGIN SELECT RAISE(ABORT, 'storage error'); END"""
+            )
+
+        with patch("ariobot.game.random.randint", side_effect=[6, 5, 4, 3, 2, 1]):
+            with self.assertRaises(sqlite3.IntegrityError):
+                self.store.rob(-100, 10, 20, 5, at=self.now, event_key="rob-rollback")
+
+        self.assertEqual(self.store.user(-100, 10)["balance"], 50)
+        self.assertEqual(self.store.user(-100, 20)["balance"], 50)
+        self.assertEqual(
+            self.store._connection.execute(
+                "SELECT COUNT(*) FROM transactions WHERE event_key LIKE 'robbery:-100:rob-rollback:%'"
+            ).fetchone()[0],
+            0,
+        )
 
     def test_daily_ranking_uses_net_reaction_transactions_and_close_is_idempotent(self):
         day = date(2026, 11, 12)
