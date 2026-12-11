@@ -57,7 +57,7 @@ HELP_TEXT = (
     "usare una menzione o rispondere a un messaggio con `/ruba quantità`. Fa partire una sfida a dadi in stile Risiko spiegata più sotto.\n"
     "• `/classifica` mostra i saldi e gli username o nomi cliccabili.\n"
     "• `/help` mostra queste informazioni.\n\n"
-    "🎲 *Sfida a dadi* "
+    "🎲 *Sfida a dadi*\n"
     "• vittoria se i 3 dadi dell'attaccante battono i 3 del difensore (la somma indicata viene vinta dall'attaccante) \n"
     "• patta se solo 2 dadi dell'attaccante battono quelli del difensore (nessun ArioCoin passa di mano)\n"
     "• perdita se un solo dado dell'attaccante batte quelli del difensore (l'attaccante perde la somma indicata a favore del difensore)\n"
