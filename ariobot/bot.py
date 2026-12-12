@@ -151,23 +151,20 @@ def _text_mention_recipient_id(message, amount: str) -> tuple[bool, int | None]:
 def _format_daily(ranking: list[dict], day_text: str) -> str:
     if not ranking:
         return f"🏁 Classifica del {day_text}: oggi nessuno ha ottenuto punti."
-    lines = [f"🏁 *Classifica del {day_text}*"]
+    lines = [f"🏁 <b>Classifica del {day_text}</b>"]
     for position, user in enumerate(ranking, start=1):
-        name = f"@{user['username']}" if user["username"] else user["display_name"]
+        name = _html_user_name(user)
         lines.append(f"{position}. {name} — {user['coins']} ArioCoin guadagnati")
     return "\n".join(lines)
 
 
 def _format_final(result: dict) -> str:
     if not result["winners"]:
-        return "🏆 Il gioco è terminato senza partecipanti registrati."
-    names = ", ".join(
-        f"@{user['username']}" if user["username"] else user["display_name"]
-        for user in result["winners"]
-    )
-    text = f"🏆 *Il gioco è terminato!* Vince {names} con {result['winning_balance']} ArioCoin."
+        return "🏆 L'asta è terminata, nessun negro è stato acquistato... Che vergogna..."
+    names = ", ".join(_html_user_name(user) for user in result["winners"])
+    text = f"🏆 <b>Il gioco è terminato!</b> Vince {names} con {result['winning_balance']} ArioCoin."
     if len(result["winners"]) > 1:
-        text = f"🏆 *Il gioco è terminato!* Pareggio: {names}, con {result['winning_balance']} ArioCoin."
+        text = f"🏆 <b>Il gioco è terminato!</b> Pareggio: {names}, con {result['winning_balance']} ArioCoin."
     return text
 
 
@@ -492,13 +489,7 @@ async def leaderboard_command(update: Update, context: ContextTypes.DEFAULT_TYPE
         return
     lines = ["💰 <b>Classifica ArioCoin</b>"]
     for position, user in enumerate(ranking, start=1):
-        if user["username"]:
-            name = f"@{escape(user['username'])}"
-        else:
-            name = (
-                f'<a href="tg://user?id={user["user_id"]}">'
-                f'{escape(user["display_name"])}</a>'
-            )
+        name = _html_user_name(user)
         lines.append(f"{position}. {name} — {user['balance']} ArioCoin")
     await update.effective_message.reply_text("\n".join(lines), parse_mode="HTML")
 
@@ -601,17 +592,17 @@ async def reaction_update(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         actor_user_id=user_id,
     )
     if result is None and user:
-        if user.username:
-            user_name = f"@{escape(user.username)}"
-        else:
-            user_name = (
-                f'<a href="tg://user?id={user.id}">'
-                f'{escape(_display_name(user))}</a>'
-            )
+        user_name = _html_user_name(
+            {
+                "user_id": user.id,
+                "username": user.username,
+                "display_name": _display_name(user),
+            }
+        )
         await context.application.bot.send_message(
             reaction_update.chat.id,
             f"⚠️ L'utente {user_name} sta tentando di farsi i pompini da solo.",
-            parse_mode = "HTML"
+            parse_mode="HTML",
         )
 
 
@@ -621,7 +612,7 @@ async def _close_and_publish(application: Application, store: GameStore, day: da
         if not started_at or day < started_at.date():
             continue
         ranking = store.close_day(chat_id, day)
-        await application.bot.send_message(chat_id, _format_daily(ranking, day.isoformat()), parse_mode="Markdown")
+        await application.bot.send_message(chat_id, _format_daily(ranking, day.isoformat()), parse_mode="HTML")
 
 
 async def midnight_job(context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -633,7 +624,7 @@ async def midnight_job(context: ContextTypes.DEFAULT_TYPE) -> None:
     if now.date() >= date(store.game_year, 12, 25):
         for chat_id in store.group_chat_ids():
             result = store.finalize_game(chat_id, now)
-            await context.application.bot.send_message(chat_id, _format_final(result), parse_mode="Markdown")
+            await context.application.bot.send_message(chat_id, _format_final(result), parse_mode="HTML")
 
 
 async def _recover_missed_days(application: Application) -> None:
@@ -644,12 +635,12 @@ async def _recover_missed_days(application: Application) -> None:
             await application.bot.send_message(
                 chat_id,
                 _format_daily(ranking, day_text),
-                parse_mode="Markdown",
+                parse_mode="HTML",
             )
     if now.date() >= date(store.game_year, 12, 25):
         for chat_id in store.group_chat_ids():
             result = store.finalize_game(chat_id, now)
-            await application.bot.send_message(chat_id, _format_final(result), parse_mode="Markdown")
+            await application.bot.send_message(chat_id, _format_final(result), parse_mode="HTML")
 
 
 def build_application(token: str, store: GameStore) -> Application:

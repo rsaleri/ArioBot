@@ -10,6 +10,8 @@ from telegram import Update
 from telegram.error import TelegramError
 
 from ariobot.bot import (
+    _format_daily,
+    _format_final,
     _recover_missed_days,
     build_application,
     capture_message,
@@ -34,7 +36,7 @@ class BotSeasonEndTests(unittest.IsolatedAsyncioTestCase):
         self.store = GameStore(Path(self.tempdir.name) / "game.sqlite3", game_year=2026)
         last_moment = datetime(2026, 12, 24, 23, 59, 59, tzinfo=ROME)
         self.store.start_game(-500, datetime(2026, 12, 24, 0, 0, tzinfo=ROME))
-        self.store.record_message(-500, 1, 50, "eve", "Eve", last_moment)
+        self.store.record_message(-500, 1, 50, None, 'Zoë <Admin> & "Friends"', last_moment)
         secret = self.store.get_daily_reaction(-500, date(2026, 12, 24))
         self.store.process_reaction_update(
             -500, 1, date(2026, 12, 24), [], [secret], "last-reaction", last_moment
@@ -60,6 +62,18 @@ class BotSeasonEndTests(unittest.IsolatedAsyncioTestCase):
         messages = [call.args[1] for call in self.send_message.await_args_list]
         self.assertIn("2026-12-24", messages[0])
         self.assertIn("Il gioco è terminato", messages[1])
+        self.assertIn(
+            '<a href="tg://user?id=50">Zoë &lt;Admin&gt; &amp; &quot;Friends&quot;</a>',
+            messages[0],
+        )
+        self.assertIn(
+            '<a href="tg://user?id=50">Zoë &lt;Admin&gt; &amp; &quot;Friends&quot;</a>',
+            messages[1],
+        )
+        self.assertEqual(
+            [call.kwargs["parse_mode"] for call in self.send_message.await_args_list],
+            ["HTML", "HTML"],
+        )
 
     async def test_midnight_job_on_december_24_does_not_finalize_early(self):
         context = SimpleNamespace(application=self.application)
@@ -83,6 +97,18 @@ class BotSeasonEndTests(unittest.IsolatedAsyncioTestCase):
         messages = [call.args[1] for call in self.send_message.await_args_list]
         self.assertIn("2026-12-24", messages[0])
         self.assertIn("Il gioco è terminato", messages[1])
+        self.assertIn(
+            '<a href="tg://user?id=50">Zoë &lt;Admin&gt; &amp; &quot;Friends&quot;</a>',
+            messages[0],
+        )
+        self.assertIn(
+            '<a href="tg://user?id=50">Zoë &lt;Admin&gt; &amp; &quot;Friends&quot;</a>',
+            messages[1],
+        )
+        self.assertEqual(
+            [call.kwargs["parse_mode"] for call in self.send_message.await_args_list],
+            ["HTML", "HTML"],
+        )
 
     async def test_recovery_on_december_24_does_not_announce_final_result(self):
         with patch("ariobot.bot.datetime") as mocked_datetime:
@@ -115,6 +141,48 @@ class BotSeasonEndTests(unittest.IsolatedAsyncioTestCase):
         ]
         self.assertIn("2026-12-24", messages[0])
         self.assertIn("Il gioco è terminato", messages[1])
+
+    def test_daily_formatter_uses_html_user_names(self):
+        ranking = [
+            {
+                "user_id": 50,
+                "username": None,
+                "display_name": 'Zoë <Admin> & "Friends"',
+                "coins": 2,
+            },
+            {"user_id": 51, "username": "alice&bob", "display_name": "Alice", "coins": 1},
+        ]
+
+        text = _format_daily(ranking, "2026-12-24")
+
+        self.assertIn("<b>Classifica del 2026-12-24</b>", text)
+        self.assertIn(
+            '<a href="tg://user?id=50">Zoë &lt;Admin&gt; &amp; &quot;Friends&quot;</a>',
+            text,
+        )
+        self.assertIn("@alice&amp;bob", text)
+
+    def test_final_formatter_uses_html_user_names_for_winner_and_tie(self):
+        no_username = {
+            "user_id": 50,
+            "username": None,
+            "display_name": 'Zoë <Admin> & "Friends"',
+        }
+        winner = _format_final({"winners": [no_username], "winning_balance": 100})
+        tie = _format_final(
+            {
+                "winners": [no_username, {"user_id": 51, "username": "alice&bob", "display_name": "Alice"}],
+                "winning_balance": 100,
+            }
+        )
+
+        self.assertIn("<b>Il gioco è terminato!</b> Vince", winner)
+        self.assertIn(
+            '<a href="tg://user?id=50">Zoë &lt;Admin&gt; &amp; &quot;Friends&quot;</a>',
+            winner,
+        )
+        self.assertIn("Pareggio:", tie)
+        self.assertIn("@alice&amp;bob", tie)
 
 
 class BotStartCommandTests(unittest.IsolatedAsyncioTestCase):
@@ -326,7 +394,7 @@ class BotTransferCommandTests(unittest.IsolatedAsyncioTestCase):
         with patch("ariobot.game.random.randint") as randint:
             await rob_command(self.update, self.context)
 
-        self.assertIn("Non hai abbastanza fondi", self.message.reply_text.await_args.args[0])
+        self.assertIn("Sei troppo povero", self.message.reply_text.await_args.args[0])
         self.assertFalse(randint.called)
 
     async def test_rob_command_repeats_saved_result_for_duplicate_update(self):
