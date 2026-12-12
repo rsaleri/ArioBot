@@ -27,6 +27,7 @@ from .game import (
     InsufficientFunds,
     InvalidSisalBet,
     InvalidTransfer,
+    SisalDayClosed,
     SisalDisabled,
     UnknownUser,
 )
@@ -63,7 +64,8 @@ HELP_TEXT = (
     "• `/help` mostra queste informazioni.\n\n"
     "🎰 *Sisal*\n"
     "• Costo della puntata: 1 numero = 1, 2 = 3, 3 = 7, 4 = 15, 5 = 31 ArioCoin.\n"
-    "• Vengono estratti 6 numeri distinti tra 1 e 50; i premi per 1, 2, 3, 4 o 5 numeri indovinati sono rispettivamente 3, 11, 112, 3.220 e 353.130 ArioCoin.\n\n"
+    "• Vengono estratti 6 numeri distinti tra 1 e 50; i premi per 1, 2, 3, 4 o 5 numeri indovinati sono rispettivamente 3, 11, 112, 3.220 e 353.130 ArioCoin.\n"
+    "• A mezzanotte le puntate del giorno vengono redistribuite tra i partecipanti: chi ha il saldo più basso riceve una quota maggiore.\n\n"
     "🎲 *Sfida a dadi*\n"
     "• `vittoria` se i 3 dadi dell'attaccante battono i 3 del difensore e la somma indicata viene vinta dall'attaccante\n"
     "• `patta` se solo 2 dadi dell'attaccante battono quelli del difensore e nessun ArioCoin passa di mano\n"
@@ -325,7 +327,14 @@ async def sisal_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
             at=message.date,
             event_key=str(update.update_id) if update.update_id is not None else None,
         )
-    except (InactiveGame, SisalDisabled, InsufficientFunds, InvalidSisalBet, UnknownUser) as error:
+    except (
+        InactiveGame,
+        SisalDayClosed,
+        SisalDisabled,
+        InsufficientFunds,
+        InvalidSisalBet,
+        UnknownUser,
+    ) as error:
         await message.reply_text(str(error))
         return
 

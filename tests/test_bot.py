@@ -109,10 +109,59 @@ class BotSeasonEndTests(unittest.IsolatedAsyncioTestCase):
             '<a href="tg://user?id=50">Zoë &lt;Admin&gt; &amp; &quot;Friends&quot;</a>',
             messages[1],
         )
+
+    async def test_midnight_and_recovery_distribute_sisal_before_announcing_final_ranking(self):
+        last_moment = datetime(2026, 12, 24, 23, 59, 59, tzinfo=ROME)
+        self.store.record_message(-500, 2, 51, "bob", "Bob", last_moment)
+        self.store.set_sisal_enabled(-500, True, last_moment)
+        with patch("ariobot.game.random.sample", return_value=[6, 7, 8, 9, 10, 11]):
+            self.store.sisal(-500, 50, [1, 2, 3, 4, 5], last_moment, "midnight-pool")
+
+        async def verify_settlement_before_announcement(*args, **kwargs):
+            self.assertEqual(self.store.user(-500, 50)["balance"], 41)
+            self.assertEqual(self.store.user(-500, 51)["balance"], 60)
+
+        self.send_message.side_effect = verify_settlement_before_announcement
+        context = SimpleNamespace(application=self.application)
+        with patch("ariobot.bot.datetime") as mocked_datetime:
+            mocked_datetime.now.return_value = datetime(2026, 12, 25, 0, 0, tzinfo=ROME)
+            await midnight_job(context)
+
+        self.assertEqual(self.send_message.await_count, 2)
+        self.assertIn("1 ArioCoin guadagnati", self.send_message.await_args_list[0].args[1])
+        self.assertNotIn("@bob", self.send_message.await_args_list[0].args[1])
+        self.assertIn("Vince @bob", self.send_message.await_args_list[1].args[1])
         self.assertEqual(
-            [call.kwargs["parse_mode"] for call in self.send_message.await_args_list],
-            ["HTML", "HTML"],
+            self.store._connection.execute(
+                "SELECT SUM(amount) FROM transactions "
+                "WHERE chat_id = -500 AND kind = 'sisal_daily_distribution'"
+            ).fetchone()[0],
+            31,
         )
+
+        recovered_store = GameStore(Path(self.tempdir.name) / "recovered.sqlite3", game_year=2026)
+        try:
+            recovered_store.start_game(-501, datetime(2026, 12, 24, 0, 0, tzinfo=ROME))
+            recovered_store.record_message(-501, 1, 52, "alice", "Alice", last_moment)
+            recovered_store.record_message(-501, 2, 53, "bob", "Bob", last_moment)
+            recovered_store.set_sisal_enabled(-501, True, last_moment)
+            with patch("ariobot.game.random.sample", return_value=[6, 7, 8, 9, 10, 11]):
+                recovered_store.sisal(-501, 52, [1, 2, 3, 4, 5], last_moment, "recovery-pool")
+            recovery_send = AsyncMock()
+            recovery_application = SimpleNamespace(
+                bot_data={"game_store": recovered_store},
+                bot=SimpleNamespace(send_message=recovery_send),
+            )
+            with patch("ariobot.bot.datetime") as mocked_datetime:
+                mocked_datetime.now.return_value = datetime(2026, 12, 25, 0, 0, tzinfo=ROME)
+                await _recover_missed_days(recovery_application)
+
+            self.assertEqual(recovery_send.await_count, 2)
+            self.assertIn("Vince @bob", recovery_send.await_args_list[1].args[1])
+            self.assertEqual(recovered_store.user(-501, 52)["balance"], 40)
+            self.assertEqual(recovered_store.user(-501, 53)["balance"], 60)
+        finally:
+            recovered_store.close()
 
     async def test_recovery_on_december_24_does_not_announce_final_result(self):
         with patch("ariobot.bot.datetime") as mocked_datetime:
@@ -371,6 +420,23 @@ class BotStartCommandTests(unittest.IsolatedAsyncioTestCase):
         draw.assert_not_called()
         self.assertIsNone(self.store.user(-600, 60))
         self.assertIn("numeri diversi", self.message.reply_text.await_args.args[0])
+
+    async def test_sisal_command_reports_a_closed_day_without_drawing(self):
+        self.store.start_game(-600, self.message.date)
+        self.store.set_sisal_enabled(-600, True, self.message.date)
+        self.store.record_message(-600, self.message.message_id, 60, "alice", "Alice", self.message.date)
+        self.store.close_day(-600, self.message.date.date())
+        context = SimpleNamespace(
+            application=SimpleNamespace(bot_data={"game_store": self.store}),
+            args=["1"],
+        )
+
+        with patch("ariobot.game.random.sample") as draw:
+            await sisal_command(self.update, context)
+
+        draw.assert_not_called()
+        self.assertEqual(self.store.user(-600, 60)["balance"], 50)
+        self.assertIn("giornata Sisal è già chiusa", self.message.reply_text.await_args.args[0])
 
     async def test_application_registers_all_sisal_commands(self):
         application = build_application("123:TEST_TOKEN", self.store)

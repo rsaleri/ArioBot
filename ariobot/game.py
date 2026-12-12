@@ -68,6 +68,14 @@ class InvalidSisalBet(GameError):
     """Raised when a Sisal bet contains invalid numbers."""
 
 
+class SisalDayClosed(GameError):
+    """Raised when a Sisal bet is submitted for a day that has been closed."""
+
+
+class SisalDistributionError(GameError):
+    """Raised when the daily Sisal pool cannot be credited safely."""
+
+
 class GameStore:
     """Stores users, message metadata, reaction transactions and rankings."""
 
@@ -373,6 +381,11 @@ class GameStore:
                 user = self._user_row(chat_id, existing["user_id"])
                 return self._sisal_bet_result(existing, user, True)
 
+            if self._connection.execute(
+                "SELECT 1 FROM daily_closures WHERE chat_id = ? AND day = ?",
+                (chat_id, local_time.date().isoformat()),
+            ).fetchone():
+                raise SisalDayClosed("La giornata Sisal è già chiusa: la puntata non è stata addebitata.")
             if not self.is_sisal_enabled(chat_id):
                 raise SisalDisabled("Sisal non è attivo in questo gruppo.")
             if not self.is_group_active(chat_id, local_time):
@@ -1016,6 +1029,92 @@ class GameStore:
             for row in rows
         ]
 
+    def _distribute_sisal_pool(
+        self,
+        connection: sqlite3.Connection,
+        chat_id: int,
+        day_text: str,
+        closed_at: str,
+    ) -> None:
+        stake_rows = connection.execute(
+            "SELECT amount FROM transactions WHERE chat_id = ? AND day = ? AND kind = 'sisal_out'",
+            (chat_id, day_text),
+        ).fetchall()
+        pool = sum(-row["amount"] for row in stake_rows)
+        if pool <= 0:
+            return
+
+        participants = connection.execute(
+            """SELECT u.user_id, u.balance
+               FROM users u
+               WHERE u.chat_id = ? AND EXISTS (
+                   SELECT 1 FROM messages m
+                   WHERE m.chat_id = u.chat_id AND m.sender_id = u.user_id AND m.day <= ?
+               )
+               ORDER BY u.balance, u.user_id""",
+            (chat_id, day_text),
+        ).fetchall()
+        if not participants:
+            raise SisalDistributionError("Il montepremi Sisal non ha partecipanti registrati.")
+
+        weights = []
+        participant_count = len(participants)
+        current_weight = participant_count
+        previous_balance = None
+        for index, participant in enumerate(participants):
+            if previous_balance is not None and participant["balance"] != previous_balance:
+                current_weight = participant_count - index
+            weights.append((participant, current_weight))
+            previous_balance = participant["balance"]
+
+        total_weight = sum(weight for _, weight in weights)
+        allocations = []
+        for participant, weight in weights:
+            share, remainder = divmod(pool * weight, total_weight)
+            allocations.append((participant, share, remainder))
+
+        remaining = pool - sum(share for _, share, _ in allocations)
+        remainder_order = sorted(
+            range(len(allocations)),
+            key=lambda index: (
+                -allocations[index][2],
+                allocations[index][0]["balance"],
+                allocations[index][0]["user_id"],
+            ),
+        )
+        for index in remainder_order[:remaining]:
+            participant, share, remainder = allocations[index]
+            allocations[index] = (participant, share + 1, remainder)
+
+        for participant, share, _ in allocations:
+            if participant["balance"] > _SQLITE_INTEGER_MAX - share:
+                raise SisalDistributionError(
+                    "La distribuzione Sisal supererebbe il limite degli interi SQLite."
+                )
+
+        for participant, share, _ in allocations:
+            if not share:
+                continue
+            user_id = participant["user_id"]
+            connection.execute(
+                "UPDATE users SET balance = balance + ? WHERE chat_id = ? AND user_id = ?",
+                (share, chat_id, user_id),
+            )
+            connection.execute(
+                """INSERT INTO transactions
+                   (chat_id, user_id, kind, amount, day, event_key, reference, created_at)
+                   VALUES (?, ?, 'sisal_daily_distribution', ?, ?, ?, ?, ?)""",
+                (
+                    chat_id,
+                    user_id,
+                    share,
+                    day_text,
+                    f"sisal:daily:{chat_id}:{day_text}:{user_id}",
+                    f"sisal:daily:{day_text}",
+                    closed_at,
+                ),
+            )
+
     def daily_ranking(self, chat_id: int, day: date | datetime | str) -> list[dict]:
         day_text = self._day_text(day)
         with self._lock:
@@ -1049,6 +1148,7 @@ class GameStore:
             ).fetchone()
             if row:
                 return json.loads(row["ranking_json"])
+            self._distribute_sisal_pool(self._connection, chat_id, day_text, closed_at)
             ranking = self._daily_ranking(self._connection, chat_id, day_text)
             self._connection.execute(
                 """INSERT INTO daily_closures(chat_id, day, ranking_json, closed_at)

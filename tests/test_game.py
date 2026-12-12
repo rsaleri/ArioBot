@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo
 
 from ariobot.game import (
     AmbiguousUser,
+    GameError,
     GameStore,
     InactiveGame,
     InsufficientFunds,
@@ -676,6 +677,165 @@ class GameStoreTests(unittest.TestCase):
         self.store.process_reaction_update(-100, 1, day, [secret], [], "c", self.now)
         second_close = self.store.close_day(-100, day)
         self.assertEqual(first_close, second_close)
+
+    def test_sisal_stakes_are_redistributed_by_inverse_balance_rank(self):
+        self.store.record_message(-100, 3, 30, "carol", "Carol", self.now)
+        self.store.set_sisal_enabled(-100, True, self.now)
+        with self.store._connection:
+            self.store._connection.executemany(
+                "UPDATE users SET balance = ? WHERE chat_id = -100 AND user_id = ?",
+                ((100, 10), (200, 20), (300, 30)),
+            )
+
+        draw = [12, 13, 14, 15, 16, 17]
+        with patch("ariobot.game.random.sample", return_value=draw):
+            self.store.sisal(-100, 10, [1, 2, 3, 4, 5], self.now, "pool-alice")
+            self.store.sisal(-100, 20, [6, 7, 8, 9, 10], self.now, "pool-bob")
+
+        ranking = self.store.close_day(-100, self.now.date())
+        self.assertEqual(ranking, [])
+        self.assertEqual(
+            [self.store.user(-100, user_id)["balance"] for user_id in (10, 20, 30)],
+            [100, 190, 310],
+        )
+        payouts = self.store._connection.execute(
+            "SELECT user_id, amount FROM transactions "
+            "WHERE chat_id = -100 AND day = ? AND kind = 'sisal_daily_distribution' "
+            "ORDER BY user_id",
+            (self.now.date().isoformat(),),
+        ).fetchall()
+        self.assertEqual([(row["user_id"], row["amount"]) for row in payouts], [(10, 31), (20, 21), (30, 10)])
+        self.assertEqual(sum(row["amount"] for row in payouts), 62)
+        self.assertEqual(self.store.close_day(-100, self.now.date()), ranking)
+        self.assertEqual(
+            self.store._connection.execute(
+                "SELECT COUNT(*) FROM transactions WHERE kind = 'sisal_daily_distribution'"
+            ).fetchone()[0],
+            3,
+        )
+
+    def test_sisal_distribution_breaks_equal_balance_remainders_by_user_id(self):
+        self.store.record_message(-100, 3, 30, "carol", "Carol", self.now)
+        self.store.set_sisal_enabled(-100, True, self.now)
+        with self.store._connection:
+            self.store._connection.execute(
+                "UPDATE users SET balance = 51 WHERE chat_id = -100 AND user_id = 20"
+            )
+
+        with patch("ariobot.game.random.sample", return_value=[2, 3, 4, 5, 6, 7]):
+            self.store.sisal(-100, 20, [1], self.now, "pool-tie")
+
+        self.store.close_day(-100, self.now.date())
+        self.assertEqual(
+            [self.store.user(-100, user_id)["balance"] for user_id in (10, 20, 30)],
+            [51, 50, 50],
+        )
+
+    def test_sisal_distributions_are_scoped_to_group_and_local_day(self):
+        next_day = datetime(2026, 11, 13, 12, 0, tzinfo=ROME)
+        self.store.record_message(-100, 3, 30, "carol", "Carol", next_day)
+        self.store.set_sisal_enabled(-100, True, self.now)
+        self.store.start_game(-101, self.now)
+        self.store.record_message(-101, 1, 40, "dave", "Dave", self.now)
+        self.store.set_sisal_enabled(-101, True, self.now)
+
+        with patch("ariobot.game.random.sample", return_value=[6, 7, 8, 9, 10, 11]):
+            self.store.sisal(-100, 10, [1], self.now, "group-day-one")
+            self.store.sisal(-100, 20, [1, 2], next_day, "group-day-two")
+            self.store.sisal(-101, 40, [1], self.now, "other-group")
+
+        self.store.close_day(-100, self.now.date())
+        self.assertEqual(
+            self.store._connection.execute(
+                "SELECT SUM(amount) FROM transactions WHERE chat_id = -100 "
+                "AND day = ? AND kind = 'sisal_daily_distribution'",
+                (self.now.date().isoformat(),),
+            ).fetchone()[0],
+            1,
+        )
+        self.assertIsNone(
+            self.store._connection.execute(
+                "SELECT 1 FROM transactions WHERE chat_id = -100 AND user_id = 30 "
+                "AND kind = 'sisal_daily_distribution'"
+            ).fetchone()
+        )
+        self.assertIsNone(
+            self.store._connection.execute(
+                "SELECT 1 FROM transactions WHERE chat_id = -101 "
+                "AND kind = 'sisal_daily_distribution'"
+            ).fetchone()
+        )
+
+        self.store.close_day(-100, next_day.date())
+        self.store.close_day(-101, self.now.date())
+        self.assertEqual(
+            self.store._connection.execute(
+                "SELECT SUM(amount) FROM transactions WHERE chat_id = -100 "
+                "AND day = ? AND kind = 'sisal_daily_distribution'",
+                (next_day.date().isoformat(),),
+            ).fetchone()[0],
+            3,
+        )
+        self.assertEqual(
+            self.store._connection.execute(
+                "SELECT SUM(amount) FROM transactions WHERE chat_id = -101 "
+                "AND day = ? AND kind = 'sisal_daily_distribution'",
+                (self.now.date().isoformat(),),
+            ).fetchone()[0],
+            1,
+        )
+
+    def test_closed_day_rejects_late_sisal_bets_and_duplicate_bets_remain_idempotent(self):
+        self.store.set_sisal_enabled(-100, True, self.now)
+        with patch("ariobot.game.random.sample", return_value=[2, 3, 4, 5, 6, 7]):
+            bet = self.store.sisal(-100, 10, [1], self.now, "late-sisal")
+        self.store.close_day(-100, self.now.date())
+        balance_after_close = self.store.user(-100, 10)["balance"]
+
+        duplicate = self.store.sisal(
+            -100, 10, [1], self.now, "late-sisal"
+        )
+        self.assertTrue(duplicate["duplicate"])
+        self.assertEqual(duplicate["drawn_numbers"], bet["drawn_numbers"])
+        with self.assertRaisesRegex(GameError, "chiusa"):
+            self.store.sisal(-100, 20, [1], self.now, "new-after-close")
+        self.assertEqual(self.store.user(-100, 10)["balance"], balance_after_close)
+        self.assertEqual(self.store.user(-100, 20)["balance"], 50)
+
+    def test_sisal_distribution_overflow_rolls_back_payouts_and_daily_closure(self):
+        self.store.set_sisal_enabled(-100, True, self.now)
+        max_balance = (1 << 63) - 1
+        with self.store._connection:
+            self.store._connection.execute(
+                "UPDATE users SET balance = ? WHERE chat_id = -100 AND user_id = 10",
+                (max_balance - 5,),
+            )
+            self.store._connection.execute(
+                "UPDATE users SET balance = 100 WHERE chat_id = -100 AND user_id = 20"
+            )
+        with patch("ariobot.game.random.sample", return_value=[6, 7, 8, 9, 10, 11]):
+            self.store.sisal(-100, 20, [1, 2, 3, 4, 5], self.now, "overflow-pool")
+        balances_before_close = [self.store.user(-100, user_id)["balance"] for user_id in (10, 20)]
+
+        with self.assertRaises(GameError):
+            self.store.close_day(-100, self.now.date())
+
+        self.assertEqual(
+            [self.store.user(-100, user_id)["balance"] for user_id in (10, 20)],
+            balances_before_close,
+        )
+        self.assertEqual(
+            self.store._connection.execute(
+                "SELECT COUNT(*) FROM transactions WHERE kind = 'sisal_daily_distribution'"
+            ).fetchone()[0],
+            0,
+        )
+        self.assertIsNone(
+            self.store._connection.execute(
+                "SELECT 1 FROM daily_closures WHERE chat_id = -100 AND day = ?",
+                (self.now.date().isoformat(),),
+            ).fetchone()
+        )
 
     def test_recovery_closes_missing_days_without_closing_today(self):
         recovered = self.store.close_pending_days(-100, date(2026, 11, 14))
