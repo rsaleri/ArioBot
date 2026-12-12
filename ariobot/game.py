@@ -60,6 +60,14 @@ class InvalidTransfer(GameError):
     """Raised when a transfer amount or target is invalid."""
 
 
+class SisalDisabled(GameError):
+    """Raised when Sisal is not enabled for the group."""
+
+
+class InvalidSisalBet(GameError):
+    """Raised when a Sisal bet contains invalid numbers."""
+
+
 class GameStore:
     """Stores users, message metadata, reaction transactions and rankings."""
 
@@ -97,6 +105,7 @@ class GameStore:
                     chat_id INTEGER PRIMARY KEY,
                     tracking_start_day TEXT,
                     started_at TEXT,
+                    sisal_enabled INTEGER NOT NULL DEFAULT 0,
                     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
                 );
                 CREATE TABLE IF NOT EXISTS users (
@@ -155,6 +164,18 @@ class GameStore:
                     created_at TEXT NOT NULL,
                     PRIMARY KEY (chat_id, event_key)
                 );
+                CREATE TABLE IF NOT EXISTS sisal_bets (
+                    chat_id INTEGER NOT NULL REFERENCES groups(chat_id),
+                    event_key TEXT NOT NULL,
+                    user_id INTEGER NOT NULL,
+                    numbers TEXT NOT NULL,
+                    drawn_numbers TEXT NOT NULL,
+                    matches INTEGER NOT NULL,
+                    cost INTEGER NOT NULL,
+                    prize INTEGER NOT NULL,
+                    created_at TEXT NOT NULL,
+                    PRIMARY KEY (chat_id, event_key)
+                );
                 CREATE TABLE IF NOT EXISTS daily_closures (
                     chat_id INTEGER NOT NULL REFERENCES groups(chat_id),
                     day TEXT NOT NULL,
@@ -176,6 +197,10 @@ class GameStore:
                 self._connection.execute("ALTER TABLE groups ADD COLUMN tracking_start_day TEXT")
             if "started_at" not in group_columns:
                 self._connection.execute("ALTER TABLE groups ADD COLUMN started_at TEXT")
+            if "sisal_enabled" not in group_columns:
+                self._connection.execute(
+                    "ALTER TABLE groups ADD COLUMN sisal_enabled INTEGER NOT NULL DEFAULT 0"
+                )
             self._connection.execute(
                 """UPDATE groups SET tracking_start_day = COALESCE(
                        (SELECT MIN(messages.day) FROM messages WHERE messages.chat_id = groups.chat_id),
@@ -284,6 +309,149 @@ class GameStore:
                     (chat_id, start_day, started_at),
                 )
             return True
+
+    def set_sisal_enabled(self, chat_id: int, enabled: bool, at: datetime | None = None) -> None:
+        local_time = self._local_datetime(at)
+        with self._lock, self._connection:
+            self._ensure_group(self._connection, chat_id, local_time.date().isoformat())
+            self._connection.execute(
+                "UPDATE groups SET sisal_enabled = ? WHERE chat_id = ?",
+                (int(enabled), chat_id),
+            )
+
+    def is_sisal_enabled(self, chat_id: int) -> bool:
+        with self._lock:
+            row = self._connection.execute(
+                "SELECT sisal_enabled FROM groups WHERE chat_id = ?", (chat_id,)
+            ).fetchone()
+        return bool(row and row["sisal_enabled"])
+
+    def _sisal_bet_result(
+        self, row: sqlite3.Row, user: sqlite3.Row, duplicate: bool
+    ) -> dict:
+        numbers = json.loads(row["numbers"])
+        drawn_numbers = json.loads(row["drawn_numbers"])
+        return {
+            "user": self._user_dict(user),
+            "numbers": numbers,
+            "drawn_numbers": drawn_numbers,
+            "matched_numbers": sorted(set(numbers).intersection(drawn_numbers)),
+            "matches": row["matches"],
+            "cost": row["cost"],
+            "prize": row["prize"],
+            "duplicate": duplicate,
+        }
+
+    def sisal(
+        self,
+        chat_id: int,
+        user_id: int,
+        numbers: Iterable[int],
+        at: datetime | None = None,
+        event_key: str | None = None,
+    ) -> dict:
+        chosen = tuple(numbers)
+        if not 1 <= len(chosen) <= 5 or any(
+            not isinstance(number, int)
+            or isinstance(number, bool)
+            or not 1 <= number <= 50
+            for number in chosen
+        ) or len(set(chosen)) != len(chosen):
+            raise InvalidSisalBet("Scegli da 1 a 5 numeri diversi, compresi tra 1 e 50.")
+
+        costs = (0, 1, 3, 7, 15, 31)
+        prizes = (0, 3, 11, 112, 3220, 353130)
+        cost = costs[len(chosen)]
+        event_key = event_key or str(uuid.uuid4())
+        local_time = self._local_datetime(at)
+        with self._lock, self._connection:
+            existing = self._connection.execute(
+                "SELECT * FROM sisal_bets WHERE chat_id = ? AND event_key = ?",
+                (chat_id, event_key),
+            ).fetchone()
+            if existing:
+                user = self._user_row(chat_id, existing["user_id"])
+                return self._sisal_bet_result(existing, user, True)
+
+            if not self.is_sisal_enabled(chat_id):
+                raise SisalDisabled("Sisal non è attivo in questo gruppo.")
+            if not self.is_group_active(chat_id, local_time):
+                raise InactiveGame("Il gioco deve essere avviato e la stagione deve essere attiva per giocare a Sisal.")
+            user = self._user_row(chat_id, user_id)
+            if not user:
+                raise UnknownUser("Devi prima scrivere un messaggio nel gruppo per partecipare.")
+            if user["balance"] < cost:
+                raise InsufficientFunds(f"Non hai abbastanza ArioCoin: la puntata costa {cost}.")
+            if user["balance"] - cost > _SQLITE_INTEGER_MAX - prizes[len(chosen)]:
+                raise InvalidSisalBet("Il saldo non può superare il limite degli interi SQLite in caso di vincita.")
+
+            drawn_numbers = sorted(random.sample(range(1, 51), 6))
+            matches = len(set(chosen).intersection(drawn_numbers))
+            prize = prizes[matches]
+            day_text = local_time.date().isoformat()
+            bet_key = f"sisal:{chat_id}:{event_key}"
+            self._connection.execute(
+                "UPDATE users SET balance = balance - ? WHERE chat_id = ? AND user_id = ?",
+                (cost, chat_id, user_id),
+            )
+            if prize:
+                self._connection.execute(
+                    "UPDATE users SET balance = balance + ? WHERE chat_id = ? AND user_id = ?",
+                    (prize, chat_id, user_id),
+                )
+            self._connection.execute(
+                """INSERT INTO sisal_bets
+                   (chat_id, event_key, user_id, numbers, drawn_numbers, matches, cost, prize, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    chat_id,
+                    event_key,
+                    user_id,
+                    json.dumps(chosen),
+                    json.dumps(drawn_numbers),
+                    matches,
+                    cost,
+                    prize,
+                    local_time.isoformat(),
+                ),
+            )
+            transactions = [
+                (
+                    chat_id,
+                    user_id,
+                    "sisal_out",
+                    -cost,
+                    day_text,
+                    f"{bet_key}:out",
+                    str(event_key),
+                    local_time.isoformat(),
+                )
+            ]
+            if prize:
+                transactions.append(
+                    (
+                        chat_id,
+                        user_id,
+                        "sisal_in",
+                        prize,
+                        day_text,
+                        f"{bet_key}:in",
+                        str(event_key),
+                        local_time.isoformat(),
+                    )
+                )
+            self._connection.executemany(
+                """INSERT INTO transactions
+                   (chat_id, user_id, kind, amount, day, event_key, reference, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                transactions,
+            )
+            saved_bet = self._connection.execute(
+                "SELECT * FROM sisal_bets WHERE chat_id = ? AND event_key = ?",
+                (chat_id, event_key),
+            ).fetchone()
+            updated_user = self._user_row(chat_id, user_id)
+            return self._sisal_bet_result(saved_bet, updated_user, False)
 
     def _ensure_group(
         self, connection: sqlite3.Connection, chat_id: int, tracking_start_day: str | None = None

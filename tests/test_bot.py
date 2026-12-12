@@ -8,6 +8,7 @@ from zoneinfo import ZoneInfo
 
 from telegram import Update
 from telegram.error import TelegramError
+from telegram.ext import CommandHandler
 
 from ariobot.bot import (
     _format_daily,
@@ -20,7 +21,10 @@ from ariobot.bot import (
     midnight_job,
     reaction_update,
     rob_command,
+    sisal_command,
     start_command,
+    start_sisal_command,
+    stop_sisal_command,
     sticker_response,
     transfer_command,
 )
@@ -193,11 +197,16 @@ class BotStartCommandTests(unittest.IsolatedAsyncioTestCase):
         self.actor = SimpleNamespace(id=60)
         self.message = SimpleNamespace(
             date=datetime(2026, 11, 12, 12, 0, tzinfo=ROME),
+            message_id=1,
             reply_text=AsyncMock(),
             sender_chat=None,
             is_automatic_forward=False,
         )
+        self.actor.username = "alice"
+        self.actor.first_name = "Alice"
+        self.actor.last_name = None
         self.update = SimpleNamespace(
+            update_id=6001,
             effective_chat=self.chat,
             effective_user=self.actor,
             effective_message=self.message,
@@ -298,6 +307,82 @@ class BotStartCommandTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.message.reply_text.await_count, 1)
         self.assertIn("chi cazzo sei", self.message.reply_text.await_args.args[0])
         self.assertIn("unavailable", str(logger_warning.call_args.args))
+
+    async def test_sisal_toggle_commands_are_admin_only_and_group_scoped(self):
+        context = self.make_context([self.make_admin(61)])
+        await start_sisal_command(self.update, context)
+
+        context.bot.get_chat_administrators.assert_awaited_once_with(-600)
+        self.assertFalse(self.store.is_sisal_enabled(-600))
+        self.assertIn("Solo i master", self.message.reply_text.await_args.args[0])
+
+        context = self.make_context([self.make_admin(60)])
+        self.message.reply_text.reset_mock()
+        await start_sisal_command(self.update, context)
+        self.assertTrue(self.store.is_sisal_enabled(-600))
+        self.assertIn("Sisal attivato", self.message.reply_text.await_args.args[0])
+
+        self.message.reply_text.reset_mock()
+        await stop_sisal_command(self.update, context)
+        self.assertFalse(self.store.is_sisal_enabled(-600))
+        self.assertIn("Sisal disattivato", self.message.reply_text.await_args.args[0])
+
+    async def test_anonymous_group_admin_can_toggle_sisal(self):
+        context = self.make_context([self.make_admin(61)])
+        self.message.sender_chat = self.chat
+        self.update.effective_user = None
+
+        await start_sisal_command(self.update, context)
+
+        context.bot.get_chat_administrators.assert_not_awaited()
+        self.assertTrue(self.store.is_sisal_enabled(-600))
+        self.assertIn("Sisal attivato", self.message.reply_text.await_args.args[0])
+
+    async def test_sisal_first_bet_registers_user_and_duplicate_update_does_not_repeat(self):
+        self.store.start_game(-600, self.message.date)
+        self.store.set_sisal_enabled(-600, True, self.message.date)
+        context = SimpleNamespace(
+            application=SimpleNamespace(bot_data={"game_store": self.store}),
+            args=["1"],
+        )
+        with patch("ariobot.game.random.sample", return_value=[1, 10, 11, 12, 13, 14]) as draw:
+            await sisal_command(self.update, context)
+            balance_after_bet = self.store.user(-600, 60)["balance"]
+            self.message.reply_text.reset_mock()
+            await sisal_command(self.update, context)
+
+        draw.assert_called_once_with(range(1, 51), 6)
+        self.assertEqual(balance_after_bet, 52)
+        self.assertEqual(self.store.user(-600, 60)["balance"], balance_after_bet)
+        self.assertIn("risultato già registrato", self.message.reply_text.await_args.args[0])
+        self.assertIn("Numeri estratti: 1, 10, 11, 12, 13, 14", self.message.reply_text.await_args.args[0])
+
+    async def test_sisal_command_rejects_duplicate_or_out_of_range_numbers(self):
+        self.store.start_game(-600, self.message.date)
+        self.store.set_sisal_enabled(-600, True, self.message.date)
+        context = SimpleNamespace(
+            application=SimpleNamespace(bot_data={"game_store": self.store}),
+            args=["1", "1"],
+        )
+
+        with patch("ariobot.game.random.sample") as draw:
+            await sisal_command(self.update, context)
+
+        draw.assert_not_called()
+        self.assertIsNone(self.store.user(-600, 60))
+        self.assertIn("numeri diversi", self.message.reply_text.await_args.args[0])
+
+    async def test_application_registers_all_sisal_commands(self):
+        application = build_application("123:TEST_TOKEN", self.store)
+        commands = {
+            command
+            for handlers in application.handlers.values()
+            for handler in handlers
+            if isinstance(handler, CommandHandler)
+            for command in handler.commands
+        }
+
+        self.assertTrue({"startsisal", "stopsisal", "sisal"}.issubset(commands))
 
     async def test_hint_and_leaderboard_require_a_started_game(self):
         context = self.make_context([])

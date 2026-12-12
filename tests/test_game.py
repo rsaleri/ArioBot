@@ -12,7 +12,9 @@ from ariobot.game import (
     GameStore,
     InactiveGame,
     InsufficientFunds,
+    InvalidSisalBet,
     InvalidTransfer,
+    SisalDisabled,
     UnknownUser,
 )
 
@@ -184,6 +186,7 @@ class GameStoreTests(unittest.TestCase):
         store = GameStore(database, game_year=2026)
         try:
             self.assertFalse(store.is_group_started(-102))
+            self.assertFalse(store.is_sisal_enabled(-102))
             self.assertEqual(store.user(-102, 12)["balance"], 83)
             self.assertEqual(store.group_chat_ids(), [])
             self.assertIsNotNone(
@@ -373,6 +376,131 @@ class GameStoreTests(unittest.TestCase):
         )
         with self.assertRaises(InvalidTransfer):
             self.store.transfer(-100, 10, 30, 1, at=self.now)
+
+    def test_sisal_costs_and_prizes_for_each_number_count(self):
+        self.store.set_sisal_enabled(-100, True, self.now)
+        expected = ((1, 1, 3), (2, 3, 11), (3, 7, 112), (4, 15, 3220), (5, 31, 353130))
+
+        for count, cost, prize in expected:
+            with self.subTest(count=count):
+                with self.store._connection:
+                    self.store._connection.execute(
+                        "UPDATE users SET balance = 500000 WHERE chat_id = -100 AND user_id = 10"
+                    )
+                numbers = list(range(1, count + 1))
+                drawn_numbers = numbers + list(range(10, 16 - count))
+                with patch("ariobot.game.random.sample", return_value=drawn_numbers) as draw:
+                    result = self.store.sisal(
+                        -100, 10, numbers, at=self.now, event_key=f"sisal-{count}"
+                    )
+
+                draw.assert_called_once_with(range(1, 51), 6)
+                self.assertEqual(result["matches"], count)
+                self.assertEqual(result["cost"], cost)
+                self.assertEqual(result["prize"], prize)
+                self.assertEqual(result["matched_numbers"], numbers)
+                self.assertEqual(result["user"]["balance"], 500000 - cost + prize)
+                self.assertEqual(self.store.user(-100, 10)["balance"], 500000 - cost + prize)
+
+    def test_sisal_without_matches_deducts_only_the_stake(self):
+        self.store.set_sisal_enabled(-100, True, self.now)
+        with patch("ariobot.game.random.sample", return_value=[10, 11, 12, 13, 14, 15]):
+            result = self.store.sisal(-100, 10, [1, 2], at=self.now, event_key="sisal-loss")
+
+        self.assertEqual(result["matches"], 0)
+        self.assertEqual(result["prize"], 0)
+        self.assertEqual(self.store.user(-100, 10)["balance"], 47)
+        transactions = self.store._connection.execute(
+            "SELECT kind, amount FROM transactions WHERE event_key LIKE 'sisal:-100:sisal-loss:%'"
+        ).fetchall()
+        self.assertEqual([(row["kind"], row["amount"]) for row in transactions], [("sisal_out", -3)])
+
+    def test_sisal_validates_enablement_numbers_and_funds_before_drawing(self):
+        with self.assertRaises(SisalDisabled):
+            self.store.sisal(-100, 10, [1], at=self.now, event_key="disabled")
+        self.store.set_sisal_enabled(-100, True, self.now)
+        for numbers in ([], [1, 2, 3, 4, 5, 6], [0], [51], [1, 1], [True]):
+            with self.subTest(numbers=numbers):
+                with self.assertRaises(InvalidSisalBet):
+                    self.store.sisal(-100, 10, numbers, at=self.now)
+
+        with self.store._connection:
+            self.store._connection.execute(
+                "UPDATE users SET balance = 2 WHERE chat_id = -100 AND user_id = 10"
+            )
+        with patch("ariobot.game.random.sample") as draw:
+            with self.assertRaises(InsufficientFunds):
+                self.store.sisal(-100, 10, [1, 2], at=self.now)
+        draw.assert_not_called()
+        self.assertEqual(self.store.user(-100, 10)["balance"], 2)
+        self.assertEqual(
+            self.store._connection.execute("SELECT COUNT(*) FROM sisal_bets").fetchone()[0], 0
+        )
+
+    def test_sisal_requires_active_season_and_is_enabled_separately_per_group(self):
+        self.store.start_game(-200, self.now)
+        self.store.record_message(-200, 1, 30, "other", "Other", self.now)
+        self.store.set_sisal_enabled(-100, True, self.now)
+        self.assertTrue(self.store.is_sisal_enabled(-100))
+        self.assertFalse(self.store.is_sisal_enabled(-200))
+        with self.assertRaises(SisalDisabled):
+            self.store.sisal(-200, 30, [1], at=self.now)
+
+        with self.assertRaises(InactiveGame):
+            self.store.sisal(
+                -100,
+                10,
+                [1],
+                at=datetime(2026, 12, 25, 0, 0, tzinfo=ROME),
+            )
+
+    def test_sisal_duplicate_returns_saved_result_without_charging_twice_even_after_stop(self):
+        self.store.set_sisal_enabled(-100, True, self.now)
+        with patch("ariobot.game.random.sample", return_value=[1, 10, 11, 12, 13, 14]) as draw:
+            first = self.store.sisal(-100, 10, [1], at=self.now, event_key="sisal-duplicate")
+            self.store.set_sisal_enabled(-100, False, self.now)
+            duplicate = self.store.sisal(-100, 10, [1], at=self.now, event_key="sisal-duplicate")
+
+        draw.assert_called_once_with(range(1, 51), 6)
+        self.assertEqual(first["drawn_numbers"], duplicate["drawn_numbers"])
+        self.assertEqual(first["prize"], duplicate["prize"])
+        self.assertTrue(duplicate["duplicate"])
+        self.assertEqual(self.store.user(-100, 10)["balance"], 52)
+
+    def test_sisal_storage_failure_rolls_back_balance_bet_and_transactions(self):
+        self.store.set_sisal_enabled(-100, True, self.now)
+        self.store._connection.execute(
+            """CREATE TRIGGER reject_sisal_transaction
+               BEFORE INSERT ON transactions WHEN NEW.kind = 'sisal_out'
+               BEGIN SELECT RAISE(ABORT, 'rejected Sisal transaction'); END"""
+        )
+
+        with patch("ariobot.game.random.sample", return_value=[1, 10, 11, 12, 13, 14]):
+            with self.assertRaises(sqlite3.IntegrityError):
+                self.store.sisal(-100, 10, [1], at=self.now, event_key="sisal-rollback")
+
+        self.assertEqual(self.store.user(-100, 10)["balance"], 50)
+        self.assertEqual(self.store._connection.execute("SELECT COUNT(*) FROM sisal_bets").fetchone()[0], 0)
+        self.assertEqual(
+            self.store._connection.execute(
+                "SELECT COUNT(*) FROM transactions WHERE kind LIKE 'sisal_%'"
+            ).fetchone()[0],
+            0,
+        )
+
+    def test_sisal_enabled_state_defaults_off_and_survives_reopen(self):
+        database = Path(self.tempdir.name) / "sisal-state.sqlite3"
+        store = GameStore(database, game_year=2026)
+        store.start_game(-300, self.now)
+        self.assertFalse(store.is_sisal_enabled(-300))
+        store.set_sisal_enabled(-300, True, self.now)
+        store.close()
+
+        reopened = GameStore(database, game_year=2026)
+        try:
+            self.assertTrue(reopened.is_sisal_enabled(-300))
+        finally:
+            reopened.close()
 
     def test_transfer_by_username_is_case_insensitive_and_group_scoped(self):
         result = self.store.transfer(-100, 10, "@BoB", 3, at=self.now)

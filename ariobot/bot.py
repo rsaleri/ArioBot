@@ -25,7 +25,9 @@ from .game import (
     GameStore,
     InactiveGame,
     InsufficientFunds,
+    InvalidSisalBet,
     InvalidTransfer,
+    SisalDisabled,
     UnknownUser,
 )
 
@@ -56,7 +58,12 @@ HELP_TEXT = (
     "• `/ruba @username quantità` (anche senza `@`) o `/ruba ID quantità`; puoi anche "
     "usare una menzione o rispondere a un messaggio con `/ruba quantità`. Fa partire una sfida a dadi in stile Risiko spiegata più sotto.\n"
     "• `/classifica` mostra i saldi e gli username o nomi cliccabili.\n"
+    "• `/sisal 1 2 3` punta da 1 a 5 numeri distinti tra 1 e 50, se un amministratore ha attivato il Sisal.\n"
+    "• `/startSisal` e `/stopSisal` attivano o disattivano il Sisal nel gruppo (solo amministratori).\n"
     "• `/help` mostra queste informazioni.\n\n"
+    "🎰 *Sisal*\n"
+    "• Costo della puntata: 1 numero = 1, 2 = 3, 3 = 7, 4 = 15, 5 = 31 ArioCoin.\n"
+    "• Vengono estratti 6 numeri distinti tra 1 e 50; i premi per 1, 2, 3, 4 o 5 numeri indovinati sono rispettivamente 3, 11, 112, 3.220 e 353.130 ArioCoin.\n\n"
     "🎲 *Sfida a dadi*\n"
     "• `vittoria` se i 3 dadi dell'attaccante battono i 3 del difensore e la somma indicata viene vinta dall'attaccante\n"
     "• `patta` se solo 2 dadi dell'attaccante battono quelli del difensore e nessun ArioCoin passa di mano\n"
@@ -173,6 +180,46 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         await update.effective_message.reply_text(HELP_TEXT, parse_mode="Markdown")
 
 
+async def _authorize_group_admin(update: Update, context: ContextTypes.DEFAULT_TYPE) -> bool:
+    chat = update.effective_chat
+    message = update.effective_message
+    actor = update.effective_user
+    if not chat or not message:
+        return False
+
+    sender_chat = message.sender_chat
+    if sender_chat:
+        is_anonymous_group_admin = (
+            sender_chat.id == chat.id and not message.is_automatic_forward
+        )
+        if not is_anonymous_group_admin:
+            await message.reply_text(
+                "❌ Solo i master nigga del gruppo possono usare questo comando, torna a miscelare molotov con latte di suocera."
+            )
+            return False
+        return True
+
+    if not actor:
+        return False
+    try:
+        administrators = await context.bot.get_chat_administrators(chat.id)
+    except TelegramError as error:
+        LOGGER.warning(
+            "Unable to verify administrator status for chat %s: %s",
+            chat.id,
+            error,
+        )
+        await message.reply_text(
+            "Non riesco a verificare i privilegi di amministratore con Telegram. "
+            "Negro, chi cazzo sei?!?."
+        )
+        return False
+    if not any(administrator.user.id == actor.id for administrator in administrators):
+        await message.reply_text("❌ Solo i master nigga del gruppo possono usare questo comando, torna a miscelare molotov con latte di suocera.")
+        return False
+    return True
+
+
 async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not _is_group(update):
         if update.effective_message:
@@ -184,35 +231,8 @@ async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
     if not chat or not message:
         return
 
-    sender_chat = message.sender_chat
-    if sender_chat:
-        is_anonymous_group_admin = (
-            sender_chat.id == chat.id and not message.is_automatic_forward
-        )
-        if not is_anonymous_group_admin:
-            await message.reply_text(
-                "❌ Solo i master nigga del gruppo possono avviare il gioco, torna a miscelare molotov con latte di suocera."
-            )
-            return
-    else:
-        if not actor:
-            return
-        try:
-            administrators = await context.bot.get_chat_administrators(chat.id)
-        except TelegramError as error:
-            LOGGER.warning(
-                "Unable to verify administrator status for chat %s: %s",
-                chat.id,
-                error,
-            )
-            await message.reply_text(
-                "Non riesco a verificare i privilegi di amministratore con Telegram. "
-                "Negro, chi cazzo sei?!?."
-            )
-            return
-        if not any(administrator.user.id == actor.id for administrator in administrators):
-            await message.reply_text("❌ Solo i master nigga del gruppo possono avviare il gioco, torna a miscelare molotov con latte di suocera.")
-            return
+    if not await _authorize_group_admin(update, context):
+        return
 
     store = _store(context)
     try:
@@ -224,6 +244,106 @@ async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
         await message.reply_text("🎮 Il gioco è iniziato! Da ora i messaggi del gruppo partecipano al Cala Cadone Crismas Spècial!.")
     else:
         await message.reply_text("Negro, sei più in ritardo del postino cubano dissenterico! Il gioco è già stato avviato in questo gruppo!")
+
+
+async def _set_sisal_command(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+    enabled: bool,
+) -> None:
+    if not _is_group(update):
+        if update.effective_message:
+            await update.effective_message.reply_text("Questo comando può essere usato solo in un gruppo.")
+        return
+    if not await _authorize_group_admin(update, context):
+        return
+    chat = update.effective_chat
+    message = update.effective_message
+    _store(context).set_sisal_enabled(chat.id, enabled, message.date)
+    if enabled:
+        await message.reply_text("🎰 Sisal attivato in questo gruppo.")
+    else:
+        await message.reply_text("🎰 Sisal disattivato in questo gruppo.")
+
+
+async def start_sisal_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    await _set_sisal_command(update, context, True)
+
+
+async def stop_sisal_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    await _set_sisal_command(update, context, False)
+
+
+async def sisal_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not _is_group(update):
+        return
+    message = update.effective_message
+    chat = update.effective_chat
+    actor = update.effective_user
+    if not message:
+        return
+    if message.sender_chat:
+        await message.reply_text("A Sisal possono partecipare solo gli utenti, non le chat.")
+        return
+    if not actor:
+        return
+    if not 1 <= len(context.args) <= 5:
+        await message.reply_text("Uso: /sisal numero [numero ...] — scegli da 1 a 5 numeri diversi tra 1 e 50.")
+        return
+    numbers = []
+    for argument in context.args:
+        if not argument.isascii() or not argument.isdecimal():
+            await message.reply_text("I numeri devono essere interi tra 1 e 50.")
+            return
+        try:
+            number = int(argument)
+        except ValueError:
+            await message.reply_text("I numeri devono essere interi tra 1 e 50.")
+            return
+        if not 1 <= number <= 50:
+            await message.reply_text("I numeri devono essere compresi tra 1 e 50.")
+            return
+        numbers.append(number)
+    if len(set(numbers)) != len(numbers):
+        await message.reply_text("Scegli numeri diversi: non puoi puntare due volte lo stesso numero.")
+        return
+
+    store = _store(context)
+    store.record_message(
+        chat.id,
+        message.message_id,
+        actor.id,
+        actor.username,
+        _display_name(actor),
+        message.date,
+    )
+    try:
+        result = store.sisal(
+            chat.id,
+            actor.id,
+            numbers,
+            at=message.date,
+            event_key=str(update.update_id) if update.update_id is not None else None,
+        )
+    except (InactiveGame, SisalDisabled, InsufficientFunds, InvalidSisalBet, UnknownUser) as error:
+        await message.reply_text(str(error))
+        return
+
+    matched = result["matched_numbers"]
+    match_text = ", ".join(map(str, matched)) if matched else "nessuno"
+    outcome = (
+        f"🎉 Hai vinto {result['prize']} ArioCoin!"
+        if result["prize"]
+        else "Nessuna vincita questa volta."
+    )
+    await message.reply_text(
+        f"🎰 Sisal{' (risultato già registrato)' if result['duplicate'] else ''}\n"
+        f"Numeri giocati: {', '.join(map(str, result['numbers']))}\n"
+        f"Numeri estratti: {', '.join(map(str, result['drawn_numbers']))}\n"
+        f"Numeri indovinati ({result['matches']}): {match_text}\n"
+        f"Puntata: {result['cost']} ArioCoin. {outcome}\n"
+        f"Saldo: {result['user']['balance']} ArioCoin."
+    )
 
 
 async def hint_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -651,6 +771,9 @@ def build_application(token: str, store: GameStore) -> Application:
     application.add_handler(CommandHandler("indizio", hint_command))
     application.add_handler(CommandHandler("invia", transfer_command))
     application.add_handler(CommandHandler("ruba", rob_command))
+    application.add_handler(CommandHandler("startSisal", start_sisal_command))
+    application.add_handler(CommandHandler("stopSisal", stop_sisal_command))
+    application.add_handler(CommandHandler("sisal", sisal_command))
     application.add_handler(CommandHandler("classifica", leaderboard_command))
     application.add_handler(
         MessageHandler(filters.UpdateType.MESSAGE & filters.Sticker.ALL, sticker_response)
