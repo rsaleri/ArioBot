@@ -263,7 +263,9 @@ async def _set_sisal_command(
     message = update.effective_message
     _store(context).set_sisal_enabled(chat.id, enabled, message.date)
     if enabled:
-        await message.reply_text("🎰 Sisal attivato in questo gruppo. Più negri entrano, più bestie si vedono!")
+        await message.reply_text("🎰 Sisal attivato in questo gruppo. Più negri entrano, più bestie si vedono!\n"
+                                 "Usate `/sisal numero numero numero...` per giocare\n"
+                                 "In /help ci sono costi e possibili vincite")
     else:
         await message.reply_text("🎰 Avete rotto il cazzo una volta di troppo, eh, negri? E allora basta Sisal per voi!")
 
