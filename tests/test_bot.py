@@ -374,7 +374,7 @@ class BotStartCommandTests(unittest.IsolatedAsyncioTestCase):
         self.message.reply_text.reset_mock()
         await stop_sisal_command(self.update, context)
         self.assertFalse(self.store.is_sisal_enabled(-600))
-        self.assertIn("Sisal disattivato", self.message.reply_text.await_args.args[0])
+        self.assertIn("basta Sisal per voi", self.message.reply_text.await_args.args[0])
 
     async def test_anonymous_group_admin_can_toggle_sisal(self):
         context = self.make_context([self.make_admin(61)])

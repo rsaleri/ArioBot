@@ -263,9 +263,9 @@ async def _set_sisal_command(
     message = update.effective_message
     _store(context).set_sisal_enabled(chat.id, enabled, message.date)
     if enabled:
-        await message.reply_text("🎰 Sisal attivato in questo gruppo.")
+        await message.reply_text("🎰 Sisal attivato in questo gruppo. Più negri entrano, più bestie si vedono!")
     else:
-        await message.reply_text("🎰 Sisal disattivato in questo gruppo.")
+        await message.reply_text("🎰 Avete rotto il cazzo una volta di troppo, eh, negri? E allora basta Sisal per voi!")
 
 
 async def start_sisal_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -285,29 +285,29 @@ async def sisal_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
     if not message:
         return
     if message.sender_chat:
-        await message.reply_text("A Sisal possono partecipare solo gli utenti, non le chat.")
+        await message.reply_text("Ohi mongoplettico, questo gioco è solo per gli utenti, non per le chat.")
         return
     if not actor:
         return
     if not 1 <= len(context.args) <= 5:
-        await message.reply_text("Uso: /sisal numero [numero ...] — scegli da 1 a 5 numeri diversi tra 1 e 50.")
+        await message.reply_text("Se non sai contare forse è meglio se non giochi... Devi scrivere così: /sisal numero [numero ...] — scegli da 1 a 5 numeri diversi tra 1 e 50.")
         return
     numbers = []
     for argument in context.args:
         if not argument.isascii() or not argument.isdecimal():
-            await message.reply_text("I numeri devono essere interi tra 1 e 50.")
+            await message.reply_text("Pensa a un numero da 1 a 50. Sai cos'è un numero, negro? Ecco, usa quelli.")
             return
         try:
             number = int(argument)
         except ValueError:
-            await message.reply_text("I numeri devono essere interi tra 1 e 50.")
+            await message.reply_text("Negropagliaccio, sai cos'è un numero da 1 a 50?")
             return
         if not 1 <= number <= 50:
-            await message.reply_text("I numeri devono essere compresi tra 1 e 50.")
+            await message.reply_text("Ghesboro, ma sai contare da 1 a 50?")
             return
         numbers.append(number)
     if len(set(numbers)) != len(numbers):
-        await message.reply_text("Scegli numeri diversi: non puoi puntare due volte lo stesso numero.")
+        await message.reply_text("È arrivato il gran visir di tutte le bestie! Devi giocare numeri diversi, coglione!")
         return
 
     store = _store(context)
