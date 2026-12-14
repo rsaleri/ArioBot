@@ -6,7 +6,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     ARIOBOT_DATABASE=/data/ariobot.sqlite3
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends tzdata \
+    && apt-get install -y --no-install-recommends tzdata libc6-i386 \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --system --gid 10001 ariobot \
     && useradd --system --uid 10001 --gid ariobot --create-home ariobot \
@@ -19,6 +19,7 @@ COPY requirements.txt ./
 RUN python -m pip install --no-cache-dir -r requirements.txt
 
 COPY ariobot/ ./ariobot/
+COPY polygen/ ./polygen/
 
 USER ariobot
 

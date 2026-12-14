@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
+import shutil
+import subprocess
+import tempfile
 from datetime import date, datetime, time, timedelta
 from html import escape
+from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from telegram import Update
@@ -34,6 +39,8 @@ from .game import (
 
 LOGGER = logging.getLogger(__name__)
 _SQLITE_INTEGER_MAX = (1 << 63) - 1
+_POLYGEN_EXECUTABLE = Path(__file__).resolve().parents[1] / "polygen" / "polygen"
+_POLYGEN_GRAMMAR = Path(__file__).resolve().parents[1] / "polygen" / "ario.grm"
 
 
 HELP_TEXT = (
@@ -649,6 +656,23 @@ async def capture_message(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
     )
 
 
+def _generate_polygen_reply() -> str:
+    with tempfile.TemporaryDirectory(prefix="ariobot-polygen-") as directory:
+        grammar = Path(directory) / _POLYGEN_GRAMMAR.name
+        shutil.copyfile(_POLYGEN_GRAMMAR, grammar)
+        result = subprocess.run(
+            [str(_POLYGEN_EXECUTABLE), str(grammar)],
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+        response = result.stdout.strip()
+        if not response:
+            raise RuntimeError("PolyGen ha prodotto una risposta vuota")
+        return response
+
+
 async def sticker_response(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     message = update.effective_message
     sticker = getattr(message, "sticker", None) if message else None
@@ -659,7 +683,12 @@ async def sticker_response(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         or getattr(sticker, "emoji", None) != "💬"
     ):
         return
-    await message.reply_text("Datti una calmata, negro. Al momento sono più stupido di Emma, e ho detto tutto!")
+    try:
+        response = await asyncio.to_thread(_generate_polygen_reply)
+    except (OSError, subprocess.SubprocessError, RuntimeError):
+        LOGGER.exception("Impossibile generare la risposta allo sticker con PolyGen")
+        response = "Datti una calmata, negro. Al momento sono più stupido di Emma, e ho detto tutto!"
+    await message.reply_text(response)
 
 
 def _reaction_key(reaction) -> str:

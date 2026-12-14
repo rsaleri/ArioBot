@@ -46,7 +46,7 @@ La stagione va dal 1 gennaio alle 00:00 fino alla mezzanotte tra il 24 e il 25 d
 3. Aggiungilo al gruppo come amministratore: Telegram richiede privilegi da amministratore per consegnare gli aggiornamenti sulle reaction di gruppo. Il bot richiede gli aggiornamenti `message_reaction` e registra la modifica solo se conosce già il messaggio originale.
 4. In ciascun gruppo, un amministratore deve inviare `/start` per avviare la partita.
 
-Nei gruppi il bot risponde allo sticker associato all’emoji 💬 del set [PrliatorClub](https://t.me/addstickers/PrliatorClub), anche se la partita non è stata avviata. Per ricevere gli sticker del gruppo, disattiva la modalità privacy in BotFather come indicato sopra.
+Nei gruppi il bot risponde allo sticker associato all’emoji 💬 del set [PrliatorClub](https://t.me/addstickers/PrliatorClub) con un testo generato al momento dalla grammatica Polygen, che può essere una battuta o un monologo, anche se la partita non è stata avviata. Se la generazione non è disponibile, invia una breve risposta di ripiego. Per ricevere gli sticker del gruppo, disattiva la modalità privacy in BotFather come indicato sopra.
 
 Gli aggiornamenti delle reaction non sono retroattivi: messaggi precedenti all'avvio o non ricevuti dal bot non possono essere attribuiti. Le reaction anonime sono attribuite al messaggio reagito, non al partecipante che ha reagito.
 
@@ -76,3 +76,15 @@ Esegui i test del motore SQLite, senza token o connessione Telegram:
 ```bash
 python -m unittest discover -s tests -v
 ```
+
+## Grammatica Polygen
+
+La grammatica `polygen/ario.grm` genera monologhi da bar e battute originali, con un narratore sicuro di sé, analogie improbabili e amici che provano a interromperlo. Per generare cinque testi, mostrare le informazioni sulla grammatica o ottenere una sola battuta:
+
+```bash
+polygen/polygen -X 5 polygen/ario.grm
+polygen/polygen -info polygen/ario.grm
+polygen/polygen -S Frase polygen/ario.grm
+```
+
+L'eseguibile incluso è per Linux x86 a 32 bit; il container installa il runtime a 32 bit necessario su Linux x86_64. Su piattaforme non compatibili serve un eseguibile Polygen adatto. I test della grammatica lo saltano se il binario incluso non è eseguibile nell'ambiente corrente.

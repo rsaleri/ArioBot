@@ -1,0 +1,71 @@
+I ::=   "title:    Il mondo secondo Ario\n"
+      ^ "author:   ArioBot\n"
+      ^ "language: italian\n"
+      ^ "status:   sperimentale\n"
+      ^ "topic:    monologhi da bar\n"
+      ^ "audience: tutti\n"
+      ^ "disclaim: testi originali ispirati a un personaggio del blog Bagni Proeliator\n"
+      ^ "created:  14/12/26"
+;
+
+S ::= Discorso | Frase ;
+
+Discorso ::= Scena^"\n"^Tesi^"\n"^Analogia^"\n"^Interruzione^"\n"^Replica^"\n"^Conclusione ;
+
+Scena ::= "Al tavolo cala quel silenzio in cui tutti sperano che io cambi argomento."
+        | "Nessuno mi aveva chiesto un parere, quindi ho capito che era il momento giusto."
+        | "Fermi un secondo: ho una teoria semplice, e per questo vi dara' fastidio."
+        | "Posate i bicchieri: questa cosa va capita prima che arrivi il conto."
+        ;
+
+Tesi ::= "Prendete" Tema "e ricordatevi questo: la verita' non si misura da quello che si promette, ma da quello che si fa quando nessuno controlla."
+       | "Tutti sottovalutano" Tema "finche' non devono spiegare come funziona davvero."
+       | "La gente complica" Tema "perche' scambia un'opinione per una prova."
+       | "Quando salta fuori" Tema "la regola e' una sola: chi dice che e' tutto normale sta gia' preparando una spiegazione."
+       ;
+
+Tema ::= "un gruppo Telegram"
+       | "una riunione di condominio"
+       | "il brunch della domenica"
+       | "il parcheggio davanti al bar"
+       | "la chat di lavoro"
+       | "un corso online"
+       ;
+
+Analogia ::= "E' come montare un mobile senza istruzioni: alla fine avanza una vite e tutti la chiamano scelta di design."
+           | "E' come il buffet: la gente dice di essere li' per educazione, ma ha gia' fatto il secondo giro."
+           | "E' come una porta automatica: funziona benissimo finche' non ti vede arrivare."
+           | "Pensate a un tostapane: non discute, non giudica, ma almeno fa quello per cui e' stato costruito."
+           ;
+
+Interruzione ::= "Luca sospira e domanda se non sia un po' esagerato."
+                | "Dal fondo del tavolo qualcuno chiede cosa c'entri."
+                | "Qualcuno prova a interrompermi, ma lo prendo come una domanda."
+                | "Uno alza un dito e poi lo riabbassa: finalmente, un dibattito onesto."
+                ;
+
+Replica ::= "Esagerato e' un giudizio, non una confutazione. Se hai una prova, mettila sul tavolo insieme alle olive."
+          | "C'entra tutto: se non c'entrasse, non avrei collegato le cose con tanta sicurezza."
+          | "Non ho detto che sia la verita': ho detto che, detta da me, sembra piu' organizzata."
+          | "Vi ascolto volentieri, appena finite di confondere il volume con la ragione."
+          ;
+
+Conclusione ::= "Ecco perche' la prossima volta lasciatemi finire: magari avevo torto, ma almeno avevo una struttura."
+              | "Comunque il conto dividetelo in parti uguali: qui la coerenza e' l'unica cosa che abbiamo consumato tutti."
+              | "Quindi non e' una conclusione affrettata: e' una conclusione che aveva fretta di arrivare."
+              | "Adesso possiamo cambiare argomento. Pero' sappiate che anche quello conferma la mia teoria."
+              ;
+
+Frase ::= Battuta | Massima ;
+
+Battuta ::= "La riunione poteva essere una mail, ma la mail poteva essere un silenzio: nessuno ha scelto la via semplice."
+          | "Il mio piano era improvvisare con metodo, ma il metodo ha disdetto all'ultimo."
+          | "Non sono in ritardo: sto dando agli altri il tempo di preparare una versione credibile dei fatti."
+          | "Ho chiesto un consiglio sincero e mi hanno risposto con un'opinione: serata rovinata."
+          ;
+
+Massima ::= "La sicurezza non e' sapere tutto: e' riuscire a dire te l'avevo detto anche quando nessuno ti aveva fatto una domanda."
+          | "Un silenzio vale piu' di mille parole, soprattutto quando hai gia' parlato per tutte e mille."
+          | "La verita' e' come il conto al bar: prima o poi arriva, e qualcuno sostiene di non aver preso niente."
+          | "La coerenza e' importante: infatti cambio idea sempre nello stesso modo, con grande convinzione."
+          ;

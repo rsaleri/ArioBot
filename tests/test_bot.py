@@ -1056,19 +1056,48 @@ class BotStickerResponseTests(unittest.IsolatedAsyncioTestCase):
         self.tempdir.cleanup()
 
     async def test_prliator_club_speech_bubble_sticker_gets_a_reply_in_groups(self):
-        for chat_type in ("group", "supergroup"):
-            reply_text = AsyncMock()
-            update = SimpleNamespace(
-                effective_message=SimpleNamespace(
-                    sticker=SimpleNamespace(set_name="PrliatorClub", emoji="💬"),
-                    reply_text=reply_text,
-                ),
-                effective_chat=SimpleNamespace(type=chat_type),
-            )
+        with patch(
+            "ariobot.bot._generate_polygen_reply",
+            create=True,
+            return_value="Una risposta generata da PolyGen.\nUn'altra riga del monologo.",
+        ) as generate_reply:
+            for chat_type in ("group", "supergroup"):
+                reply_text = AsyncMock()
+                update = SimpleNamespace(
+                    effective_message=SimpleNamespace(
+                        sticker=SimpleNamespace(set_name="PrliatorClub", emoji="💬"),
+                        reply_text=reply_text,
+                    ),
+                    effective_chat=SimpleNamespace(type=chat_type),
+                )
 
-            await sticker_response(update, SimpleNamespace())
+                await sticker_response(update, SimpleNamespace())
 
-            reply_text.assert_awaited_once_with("Datti una calmata, negro. Al momento sono più stupido di Emma, e ho detto tutto!")
+                reply_text.assert_awaited_once_with(
+                    "Una risposta generata da PolyGen.\nUn'altra riga del monologo."
+                )
+
+        self.assertEqual(generate_reply.call_count, 2)
+
+    async def test_polygen_failure_sends_fallback_reply(self):
+        reply_text = AsyncMock()
+        update = SimpleNamespace(
+            effective_message=SimpleNamespace(
+                sticker=SimpleNamespace(set_name="PrliatorClub", emoji="💬"),
+                reply_text=reply_text,
+            ),
+            effective_chat=SimpleNamespace(type="group"),
+        )
+        with patch(
+            "ariobot.bot._generate_polygen_reply",
+            create=True,
+            side_effect=OSError("PolyGen non disponibile"),
+        ) as generate_reply:
+            with self.assertLogs("ariobot.bot", level="ERROR"):
+                await sticker_response(update, SimpleNamespace())
+
+        generate_reply.assert_called_once()
+        reply_text.assert_awaited_once_with("Datti una calmata, negro. Al momento sono più stupido di Emma, e ho detto tutto!")
 
     async def test_other_stickers_and_private_messages_are_ignored(self):
         cases = (
@@ -1078,19 +1107,24 @@ class BotStickerResponseTests(unittest.IsolatedAsyncioTestCase):
             ("group", None),
             ("private", SimpleNamespace(set_name="PrliatorClub", emoji="💬")),
         )
-        for chat_type, sticker in cases:
-            reply_text = AsyncMock()
-            update = SimpleNamespace(
-                effective_message=SimpleNamespace(
-                    sticker=sticker,
-                    reply_text=reply_text,
-                ),
-                effective_chat=SimpleNamespace(type=chat_type),
-            )
+        with patch(
+            "ariobot.bot._generate_polygen_reply", create=True
+        ) as generate_reply:
+            for chat_type, sticker in cases:
+                reply_text = AsyncMock()
+                update = SimpleNamespace(
+                    effective_message=SimpleNamespace(
+                        sticker=sticker,
+                        reply_text=reply_text,
+                    ),
+                    effective_chat=SimpleNamespace(type=chat_type),
+                )
 
-            await sticker_response(update, SimpleNamespace())
+                await sticker_response(update, SimpleNamespace())
 
-            reply_text.assert_not_awaited()
+                reply_text.assert_not_awaited()
+
+        generate_reply.assert_not_called()
 
     def test_handler_only_matches_new_messages_not_edits(self):
         handler = next(
