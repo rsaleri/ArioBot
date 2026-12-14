@@ -62,9 +62,9 @@ La sfida `/ruba` usa tre dadi a sei facce per giocatore; dopo averli ordinati da
 
 ## Reaction segreta e update Telegram
 
-Il segreto è scelto separatamente per gruppo e giorno e viene salvato in SQLite insieme al relativo indizio. La scelta avviene al primo accesso al segreto di quel giorno, ad esempio quando qualcuno chiede `/indizio` oppure quando arriva un update reaction. Una volta scelto, il valore resta lo stesso anche dopo il riavvio. La scelta evita di ripetere la reaction del giorno precedente nello stesso gruppo, se sono disponibili alternative.
+Il segreto è scelto separatamente per gruppo e giorno e viene salvato in SQLite insieme al relativo indizio. La scelta avviene al primo accesso al segreto di quel giorno, ad esempio quando qualcuno chiede `/indizio` oppure quando arriva un update reaction. Una volta scelto, il valore resta lo stesso anche dopo il riavvio. Lo storico del gruppo ricostruisce il ciclo corrente: ogni reaction configurata viene usata una volta prima che il pool si esaurisca e possa iniziare un nuovo ciclo. All'inizio del nuovo ciclo la reaction del giorno precedente viene evitata, se sono disponibili alternative. Le reaction non più configurate non fanno parte del pool; le giornate già salvate restano invariate. Una richiesta per una data passata considera soltanto i segreti delle date precedenti e non modifica quelli già assegnati.
 
-Con la configurazione predefinita, la selezione avviene tra `🎃`, `💩`, `❤️`, `🔥`, `🍕`, `🦄`, `👏`, `🤔`, `🥶` e `🎉`. Il gestore pubblico dell'indizio restituisce soltanto il testo dell'indovinello; la reaction effettiva non è inclusa nella risposta.
+Con la configurazione predefinita, la selezione avviene tra `🎃`, `💩`, `❤️`, `🔥`, `🌚`, `🦄`, `🗿`, `🤔`, `☃`, `🎉`, `🍾` e `🎄`. Il gestore pubblico dell'indizio restituisce soltanto il testo dell'indovinello; la reaction effettiva non è inclusa nella risposta.
 
 Quando Telegram invia un update reaction, il bot:
 

@@ -534,13 +534,35 @@ class GameStore:
         if row:
             return row["reaction"], row["hint"]
 
-        previous = connection.execute(
+        pool = {}
+        for item in self.reactions:
+            pool.setdefault(item[0], item)
+        configured_reactions = set(pool)
+        used = set()
+        previous_reaction = None
+        previous_secrets = connection.execute(
             """SELECT reaction FROM daily_secrets
-               WHERE chat_id = ? AND day < ? ORDER BY day DESC LIMIT 1""",
+               WHERE chat_id = ? AND day < ? ORDER BY day DESC""",
             (chat_id, day),
-        ).fetchone()
-        candidates = [item for item in self.reactions if not previous or item[0] != previous["reaction"]]
-        reaction, hint = random.SystemRandom().choice(candidates or list(self.reactions))
+        )
+        for previous in previous_secrets:
+            if previous_reaction is None:
+                previous_reaction = previous["reaction"]
+            reaction = previous["reaction"]
+            if reaction not in configured_reactions:
+                continue
+            if reaction in used:
+                break
+            used.add(reaction)
+            if len(used) == len(configured_reactions):
+                break
+
+        candidates = [item for reaction, item in pool.items() if reaction not in used]
+        if not candidates:
+            candidates = [
+                item for reaction, item in pool.items() if reaction != previous_reaction
+            ] or list(pool.values())
+        reaction, hint = random.SystemRandom().choice(candidates)
         connection.execute(
             "INSERT INTO daily_secrets(chat_id, day, reaction, hint) VALUES (?, ?, ?, ?)",
             (chat_id, day, reaction, hint),

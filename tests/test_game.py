@@ -36,6 +36,11 @@ class GameStoreTests(unittest.TestCase):
         self.store.close()
         self.tempdir.cleanup()
 
+    def _reaction_store(self, name, reactions):
+        return GameStore(
+            Path(self.tempdir.name) / name, game_year=2026, reactions=reactions
+        )
+
     def test_records_only_message_metadata_and_initializes_users(self):
         alice = self.store.user(-100, 10)
         self.assertEqual(alice["balance"], 50)
@@ -298,6 +303,115 @@ class GameStoreTests(unittest.TestCase):
         self.assertEqual(self.store.user(-200, 10)["balance"], 50)
         self.assertEqual(self.store.daily_ranking(-100, day), [])
         self.assertEqual(other_group in {reaction for reaction, _ in self.store.reactions}, True)
+
+    def test_daily_secret_uses_the_pool_before_repeating(self):
+        reactions = (("A", "hint A"), ("B", "hint B"), ("C", "hint C"))
+        store = self._reaction_store("reaction-cycle.sqlite3", reactions)
+        try:
+            with patch("ariobot.game.random.SystemRandom") as system_random:
+                system_random.return_value.choice.side_effect = lambda candidates: candidates[0]
+                cycle = [
+                    store.get_daily_reaction(-301, date(2026, 1, 1) + timedelta(days=offset))
+                    for offset in range(len(reactions))
+                ]
+                next_reaction = store.get_daily_reaction(-301, date(2026, 1, 4))
+
+            self.assertEqual(set(cycle), {"A", "B", "C"})
+            self.assertNotEqual(next_reaction, cycle[-1])
+        finally:
+            store.close()
+
+    def test_daily_secret_cycle_continues_after_reopening_store(self):
+        reactions = (("A", "hint A"), ("B", "hint B"), ("C", "hint C"))
+        database = Path(self.tempdir.name) / "reaction-restart.sqlite3"
+        store = GameStore(database, game_year=2026, reactions=reactions)
+        with patch("ariobot.game.random.SystemRandom") as system_random:
+            system_random.return_value.choice.side_effect = lambda candidates: candidates[0]
+            first = store.get_daily_reaction(-302, date(2026, 1, 1))
+            second = store.get_daily_reaction(-302, date(2026, 1, 2))
+        store.close()
+
+        reopened = GameStore(database, game_year=2026, reactions=reactions)
+        try:
+            with patch("ariobot.game.random.SystemRandom") as system_random:
+                system_random.return_value.choice.side_effect = lambda candidates: candidates[0]
+                third = reopened.get_daily_reaction(-302, date(2026, 1, 3))
+
+            self.assertEqual({first, second, third}, {"A", "B", "C"})
+        finally:
+            reopened.close()
+
+    def test_daily_secret_pools_are_isolated_between_groups(self):
+        reactions = (("A", "hint A"), ("B", "hint B"), ("C", "hint C"))
+        store = self._reaction_store("reaction-groups.sqlite3", reactions)
+        try:
+            with patch("ariobot.game.random.SystemRandom") as system_random:
+                system_random.return_value.choice.side_effect = lambda candidates: candidates[0]
+                group_cycles = [
+                    [
+                        store.get_daily_reaction(chat_id, date(2026, 1, 1) + timedelta(days=offset))
+                        for offset in range(len(reactions))
+                    ]
+                    for chat_id in (-303, -304)
+                ]
+
+            self.assertEqual(set(group_cycles[0]), {"A", "B", "C"})
+            self.assertEqual(set(group_cycles[1]), {"A", "B", "C"})
+        finally:
+            store.close()
+
+    def test_daily_secret_uses_legacy_history_and_ignores_removed_reactions(self):
+        reactions = (("A", "hint A"), ("B", "hint B"), ("C", "hint C"))
+        store = self._reaction_store("reaction-history.sqlite3", reactions)
+        try:
+            store.start_game(-305, datetime(2026, 1, 1, tzinfo=ROME))
+            with store._connection:
+                store._connection.executemany(
+                    "INSERT INTO daily_secrets(chat_id, day, reaction, hint) VALUES (?, ?, ?, ?)",
+                    (
+                        (-305, "2026-01-01", "A", "old hint A"),
+                        (-305, "2026-01-02", "A", "old hint A"),
+                        (-305, "2026-01-03", "B", "old hint B"),
+                        (-305, "2026-01-04", "removed", "old hint"),
+                    ),
+                )
+
+            with patch("ariobot.game.random.SystemRandom") as system_random:
+                system_random.return_value.choice.side_effect = lambda candidates: candidates[0]
+                reaction = store.get_daily_reaction(-305, date(2026, 1, 5))
+
+            self.assertEqual(reaction, "C")
+        finally:
+            store.close()
+
+    def test_single_reaction_pool_repeats_only_because_it_has_no_alternative(self):
+        store = self._reaction_store("reaction-single.sqlite3", (("A", "hint A"),))
+        try:
+            reactions = [
+                store.get_daily_reaction(-306, date(2026, 1, 1) + timedelta(days=offset))
+                for offset in range(3)
+            ]
+
+            self.assertEqual(reactions, ["A", "A", "A"])
+        finally:
+            store.close()
+
+    def test_out_of_order_daily_secret_requests_do_not_change_saved_secrets(self):
+        reactions = (("A", "hint A"), ("B", "hint B"), ("C", "hint C"))
+        store = self._reaction_store("reaction-out-of-order.sqlite3", reactions)
+        try:
+            with patch("ariobot.game.random.SystemRandom") as system_random:
+                system_random.return_value.choice.side_effect = lambda candidates: candidates[0]
+                future = store.get_daily_reaction(-307, date(2026, 1, 3))
+                first = store.get_daily_reaction(-307, date(2026, 1, 1))
+                second = store.get_daily_reaction(-307, date(2026, 1, 2))
+                saved_future = store.get_daily_reaction(-307, date(2026, 1, 3))
+
+            self.assertEqual(first, "A")
+            self.assertNotEqual(first, second)
+            self.assertEqual(saved_future, future)
+        finally:
+            store.close()
 
     def test_unknown_message_reaction_is_ignored(self):
         with self.assertLogs("ariobot.game", level="INFO") as logs:
