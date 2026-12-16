@@ -642,12 +642,12 @@ class BotTransferCommandTests(unittest.IsolatedAsyncioTestCase):
         self.store.close()
         self.tempdir.cleanup()
 
-    async def test_leaderboard_escapes_unicode_display_names_as_html(self):
+    async def test_leaderboard_uses_escaped_display_names_without_mentions(self):
         self.store.record_message(
             -800,
             4,
             90,
-            None,
+            "new_username",
             'Zoë <Admin> & "Friends"',
             self.now,
         )
@@ -655,10 +655,10 @@ class BotTransferCommandTests(unittest.IsolatedAsyncioTestCase):
         await leaderboard_command(self.update, self.context)
 
         text = self.message.reply_text.await_args.args[0]
-        self.assertIn(
-            '<a href="tg://user?id=90">Zoë &lt;Admin&gt; &amp; &quot;Friends&quot;</a>',
-            text,
-        )
+        self.assertIn("Zoë &lt;Admin&gt; &amp; &quot;Friends&quot;", text)
+        self.assertIn("Recipient", text)
+        self.assertNotIn("@new_username", text)
+        self.assertNotIn("tg://user?id=", text)
 
     async def test_leaderboard_reports_when_empty(self):
         self.store.start_game(-801, self.now)
@@ -934,16 +934,19 @@ class BotTransferCommandTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.store.user(-800, 80)["balance"], 50)
         self.assertEqual(self.store.user(-800, 90)["balance"], 50)
 
-    async def test_leaderboard_shows_usernames_and_links_names_without_usernames(self):
+    async def test_leaderboard_shows_display_names_without_tagging_users(self):
         await leaderboard_command(self.update, self.context)
 
         text = self.message.reply_text.await_args.args[0]
         self.assertEqual(self.message.reply_text.await_args.kwargs["parse_mode"], "HTML")
-        self.assertIn("@sender", text)
-        self.assertIn("@recipient", text)
-        self.assertIn('<a href="tg://user?id=90">No Username</a>', text)
+        self.assertIn("Sender", text)
+        self.assertIn("No Username", text)
+        self.assertIn("Recipient", text)
+        self.assertNotIn("@sender", text)
+        self.assertNotIn("@recipient", text)
+        self.assertNotIn("tg://user?id=", text)
         self.assertNotIn("(ID:", text)
-        self.assertLess(text.index(">No Username</a>"), text.index("@recipient"))
+        self.assertLess(text.index("No Username"), text.index("Recipient"))
 
 class BotReactionUpdateTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):

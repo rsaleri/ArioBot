@@ -65,7 +65,7 @@ HELP_TEXT = (
     "qualcuno a darti ragione comprandone l'appoggio.\n"
     "• `/ruba @username quantità` (anche senza `@`) o `/ruba ID quantità`; puoi anche "
     "usare una menzione o rispondere a un messaggio con `/ruba quantità`. Fa partire una sfida a dadi in stile Risiko spiegata più sotto.\n"
-    "• `/classifica` mostra i saldi e gli username o nomi cliccabili.\n"
+    "• `/classifica` mostra i saldi con i nomi visualizzati, senza menzioni Telegram.\n"
     "• `/sisal` fa scegliere al bot da 1 a 5 numeri casuali per 1 ArioCoin; `/sisal 1 2 3` punta i numeri indicati, se un amministratore ha attivato il Sisal.\n"
     "• `/startSisal` e `/stopSisal` attivano o disattivano il Sisal nel gruppo (solo amministratori).\n"
     "• `/help` mostra queste informazioni.\n\n"
@@ -627,7 +627,7 @@ async def leaderboard_command(update: Update, context: ContextTypes.DEFAULT_TYPE
         return
     lines = ["💰 <b>Classifica ArioCoin</b>"]
     for position, user in enumerate(ranking, start=1):
-        name = _html_user_name(user)
+        name = escape(user["display_name"])
         lines.append(f"{position}. {name} — {user['balance']} ArioCoin")
     await update.effective_message.reply_text("\n".join(lines), parse_mode="HTML")
 
