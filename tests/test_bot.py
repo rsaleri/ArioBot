@@ -201,6 +201,8 @@ class BotSeasonEndTests(unittest.IsolatedAsyncioTestCase):
             '<a href="tg://user?id=50">Zoë &lt;Admin&gt; &amp; &quot;Friends&quot;</a>',
             messages[1],
         )
+        self.assertIn("Più giocate a /sisal", messages[1])
+        self.assertEqual(messages[1].count("Nessun partecipante."), 6)
         self.assertEqual(
             [call.kwargs["parse_mode"] for call in self.send_message.await_args_list],
             ["HTML", "HTML"],
@@ -260,6 +262,8 @@ class BotSeasonEndTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Pareggio:", self.send_message.await_args_list[1].args[1])
         self.assertIn("@bob", self.send_message.await_args_list[1].args[1])
         self.assertIn("tg://user?id=50", self.send_message.await_args_list[1].args[1])
+        self.assertIn("Più giocate a /sisal", self.send_message.await_args_list[1].args[1])
+        self.assertIn("1 giocata — 16 ArioCoin puntati", self.send_message.await_args_list[1].args[1])
         self.assertEqual(
             self.store._connection.execute(
                 "SELECT SUM(amount) FROM transactions "
@@ -287,6 +291,7 @@ class BotSeasonEndTests(unittest.IsolatedAsyncioTestCase):
 
             self.assertEqual(recovery_send.await_count, 2)
             self.assertIn("Vince @bob", recovery_send.await_args_list[1].args[1])
+            self.assertIn("1 giocata — 16 ArioCoin puntati", recovery_send.await_args_list[1].args[1])
             self.assertEqual(recovered_store.user(-501, 52)["balance"], 45)
             self.assertEqual(recovered_store.user(-501, 53)["balance"], 55)
         finally:
@@ -365,6 +370,41 @@ class BotSeasonEndTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertIn("Pareggio:", tie)
         self.assertIn("@alice&amp;bob", tie)
+        self.assertEqual(tie.count("Nessun partecipante."), 6)
+
+    def test_final_formatter_shows_activity_rankings_with_escaped_names_and_empty_sections(self):
+        result = {
+            "winners": [{
+                "user_id": 50,
+                "username": None,
+                "display_name": 'Zoë <Admin> & "Friends"',
+            }],
+            "winning_balance": 100,
+            "activity_rankings": {
+                "sisal_plays": [{
+                    "user_id": 50,
+                    "username": None,
+                    "display_name": 'Zoë <Admin> & "Friends"',
+                    "plays": 4,
+                    "coins": 12,
+                }],
+            },
+        }
+
+        text = _format_final(result)
+
+        self.assertIn("4 giocate — 12 ArioCoin puntati", text)
+        self.assertEqual(text.count("Nessun partecipante."), 5)
+        self.assertEqual(text.count("Zoë &lt;Admin&gt; &amp; &quot;Friends&quot;"), 2)
+        for title in (
+            "Più giocate a /sisal",
+            "Più ArioCoin giocati a /sisal",
+            "Più vittorie cercando di rubare con /ruba",
+            "Più sconfitte cercando di rubare con /ruba",
+            "Più disfatte cercando di rubare con /ruba",
+            "Più munifici con /invia",
+        ):
+            self.assertIn(title, text)
 
 
 class BotStartCommandTests(unittest.IsolatedAsyncioTestCase):

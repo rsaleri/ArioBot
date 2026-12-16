@@ -174,14 +174,40 @@ def _format_daily(ranking: list[dict], day_text: str) -> str:
     return "\n".join(lines)
 
 
+def _format_activity_rankings(rankings: dict) -> str:
+    sections = (
+        ("🎰 Più giocate a /sisal", "sisal_plays", "{plays} {play_word} — {coins} ArioCoin puntati"),
+        ("🪙 Più ArioCoin giocati a /sisal", "sisal_coins", "{coins} ArioCoin giocati — {plays} {play_word}"),
+        ("🎲 Più vittorie cercando di rubare con /ruba", "robbery_wins", "{games} vittorie"),
+        ("🎲 Più sconfitte cercando di rubare con /ruba", "robbery_losses", "{games} sconfitte"),
+        ("💥 Più disfatte cercando di rubare con /ruba", "robbery_defeats", "{games} disfatte"),
+        ("🎁 Più munifici con /invia", "generosity", "{coins} ArioCoin regalati"),
+    )
+    formatted_sections = []
+    for title, ranking_name, detail_template in sections:
+        ranking = rankings.get(ranking_name, [])[:3]
+        lines = [f"<b>{title}</b>"]
+        if not ranking:
+            lines.append("Nessun partecipante.")
+        else:
+            for position, user in enumerate(ranking, start=1):
+                name = _html_user_name(user)
+                play_word = "giocata" if user.get("plays") == 1 else "giocate"
+                details = detail_template.format(**user, play_word=play_word)
+                lines.append(f"{position}. {name} — {details}")
+        formatted_sections.append("\n".join(lines))
+    return "\n\n".join(formatted_sections)
+
+
 def _format_final(result: dict) -> str:
     if not result["winners"]:
-        return "🏆 L'asta è terminata, nessun negro è stato acquistato... Che vergogna..."
-    names = ", ".join(_html_user_name(user) for user in result["winners"])
-    text = f"🏆 <b>Il gioco è terminato!</b> Vince {names} con {result['winning_balance']} ArioCoin."
-    if len(result["winners"]) > 1:
-        text = f"🏆 <b>Il gioco è terminato!</b> Pareggio: {names}, con {result['winning_balance']} ArioCoin."
-    return text
+        text = "🏆 L'asta è terminata, nessun negro è stato acquistato... Che vergogna..."
+    else:
+        names = ", ".join(_html_user_name(user) for user in result["winners"])
+        text = f"🏆 <b>Il gioco è terminato!</b> Vince {names} con {result['winning_balance']} ArioCoin."
+        if len(result["winners"]) > 1:
+            text = f"🏆 <b>Il gioco è terminato!</b> Pareggio: {names}, con {result['winning_balance']} ArioCoin."
+    return f"{text}\n\n{_format_activity_rankings(result.get('activity_rankings', {}))}"
 
 
 async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:

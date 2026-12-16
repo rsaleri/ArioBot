@@ -1098,6 +1098,168 @@ class GameStoreTests(unittest.TestCase):
         self.assertEqual(result["winning_balance"], 50)
         self.assertEqual(len(result["winners"]), 2)
 
+    def test_finalize_game_aggregates_top_activity_rankings_per_group(self):
+        for user_id, username, name in (
+            (30, "carol", "Carol"),
+            (40, "dave", "Dave"),
+            (50, "eve", "Eve"),
+        ):
+            self.store.record_message(-100, user_id, user_id, username, name, self.now)
+
+        other_group_at = self.now + timedelta(minutes=1)
+        self.store.start_game(-101, other_group_at)
+        self.store.record_message(-101, 1, 60, "frank", "Frank", other_group_at)
+
+        with self.store._connection:
+            self.store._connection.executemany(
+                """INSERT INTO sisal_bets
+                   (chat_id, event_key, user_id, numbers, drawn_numbers, matches, cost, prize, created_at)
+                   VALUES (-100, ?, ?, '[]', '[]', 0, ?, 0, ?)""",
+                (
+                    (f"bet-{index}", user_id, cost, self.now.isoformat())
+                    for index, (user_id, cost) in enumerate(
+                        ((10, 1), (10, 1), (10, 1), (20, 1), (20, 2), (30, 1), (40, 8), (50, 4))
+                    )
+                ),
+            )
+            self.store._connection.execute(
+                """INSERT INTO sisal_bets
+                   (chat_id, event_key, user_id, numbers, drawn_numbers, matches, cost, prize, created_at)
+                   VALUES (-100, 'old-bet', 50, '[]', '[]', 0, 100, 0, ?)""",
+                ((self.now - timedelta(days=1)).isoformat(),),
+            )
+            self.store._connection.execute(
+                """INSERT INTO sisal_bets
+                   (chat_id, event_key, user_id, numbers, drawn_numbers, matches, cost, prize, created_at)
+                   VALUES (-101, 'other-group-bet', 60, '[]', '[]', 0, 100, 0, ?)""",
+                (other_group_at.isoformat(),),
+            )
+
+            robbery_outcomes = (
+                (10, "vittoria", 3),
+                (20, "vittoria", 2),
+                (30, "vittoria", 1),
+                (40, "vittoria", 1),
+                (20, "perdita", 1),
+                (30, "perdita", 2),
+                (40, "perdita", 2),
+                (50, "perdita", 1),
+                (30, "disfatta", 2),
+                (20, "disfatta", 1),
+                (40, "disfatta", 1),
+                (50, "disfatta", 1),
+                (10, "disfatta", 1),
+            )
+            self.store._connection.executemany(
+                """INSERT INTO robberies
+                   (chat_id, event_key, attacker_id, defender_id, amount,
+                    attacker_dice, defender_dice, wins, outcome, created_at)
+                   VALUES (-100, ?, ?, ?, 1, '[]', '[]', 0, ?, ?)""",
+                (
+                    (
+                        f"rob-{index}-{attempt}",
+                        attacker_id,
+                        10 if attacker_id == 20 else 20,
+                        outcome,
+                        self.now.isoformat(),
+                    )
+                    for index, (attacker_id, outcome, count) in enumerate(robbery_outcomes)
+                    for attempt in range(count)
+                ),
+            )
+            self.store._connection.executemany(
+                """INSERT INTO transactions
+                   (chat_id, user_id, kind, amount, day, event_key, reference, created_at)
+                   VALUES (-100, ?, 'transfer_out', ?, ?, ?, NULL, ?)""",
+                (
+                    (user_id, -amount, self.now.date().isoformat(), f"gift-{user_id}", self.now.isoformat())
+                    for user_id, amount in ((10, 20), (20, 15), (30, 4), (40, 15), (50, 1))
+                ),
+            )
+            self.store._connection.execute(
+                """INSERT INTO transactions
+                   (chat_id, user_id, kind, amount, day, event_key, reference, created_at)
+                   VALUES (-101, 60, 'transfer_out', -100, ?, 'other-group-gift', NULL, ?)""",
+                (other_group_at.date().isoformat(), other_group_at.isoformat()),
+            )
+
+        result = self.store.finalize_game(-100, self.now + timedelta(days=43))
+        rankings = result["activity_rankings"]
+
+        self.assertEqual(
+            [(entry["user_id"], entry["plays"], entry["coins"]) for entry in rankings["sisal_plays"]],
+            [(10, 3, 3), (20, 2, 3), (30, 1, 1)],
+        )
+        self.assertEqual(
+            [(entry["user_id"], entry["coins"], entry["plays"]) for entry in rankings["sisal_coins"]],
+            [(40, 8, 1), (50, 4, 1), (10, 3, 3)],
+        )
+        self.assertEqual(
+            [(entry["user_id"], entry["games"]) for entry in rankings["robbery_wins"]],
+            [(10, 3), (20, 2), (30, 1)],
+        )
+        self.assertEqual(
+            [(entry["user_id"], entry["games"]) for entry in rankings["robbery_losses"]],
+            [(30, 2), (40, 2), (20, 1)],
+        )
+        self.assertEqual(
+            [(entry["user_id"], entry["games"]) for entry in rankings["robbery_defeats"]],
+            [(30, 2), (10, 1), (20, 1)],
+        )
+        self.assertEqual(
+            [(entry["user_id"], entry["coins"]) for entry in rankings["generosity"]],
+            [(10, 20), (20, 15), (40, 15)],
+        )
+        all_ranked_user_ids = {
+            entry["user_id"]
+            for ranking in rankings.values()
+            for entry in ranking
+        }
+        self.assertNotIn(60, all_ranked_user_ids)
+
+    def test_duplicate_activity_events_are_counted_once_in_final_rankings(self):
+        self.store.set_sisal_enabled(-100, True, self.now)
+        with patch("ariobot.game.random.sample", return_value=[2, 3, 4, 5, 6, 7]):
+            self.store.sisal(-100, 10, [1], self.now, "final-sisal-duplicate")
+            duplicate_bet = self.store.sisal(-100, 10, [1], self.now, "final-sisal-duplicate")
+        self.assertTrue(duplicate_bet["duplicate"])
+
+        with patch("ariobot.game.random.randint", side_effect=[6, 5, 4, 3, 2, 1]):
+            self.store.rob(-100, 10, 20, 5, self.now, "final-robbery-duplicate")
+            duplicate_robbery = self.store.rob(-100, 10, 20, 5, self.now, "final-robbery-duplicate")
+        self.assertTrue(duplicate_robbery["duplicate"])
+
+        self.store.transfer(-100, 10, 20, 3, self.now, "final-transfer-duplicate")
+        duplicate_transfer = self.store.transfer(-100, 10, 20, 3, self.now, "final-transfer-duplicate")
+        self.assertTrue(duplicate_transfer["duplicate"])
+
+        rankings = self.store.finalize_game(-100, self.now + timedelta(days=43))["activity_rankings"]
+
+        self.assertEqual(rankings["sisal_plays"], [{
+            "user_id": 10,
+            "username": "alice",
+            "display_name": "Alice",
+            "plays": 1,
+            "coins": 1,
+        }])
+        self.assertEqual(rankings["robbery_wins"][0]["games"], 1)
+        self.assertEqual(rankings["generosity"][0]["coins"], 3)
+
+    def test_final_activity_rankings_are_empty_when_no_activity_was_recorded(self):
+        rankings = self.store.finalize_game(-100, self.now + timedelta(days=43))["activity_rankings"]
+
+        self.assertEqual(
+            rankings,
+            {
+                "sisal_plays": [],
+                "sisal_coins": [],
+                "robbery_wins": [],
+                "robbery_losses": [],
+                "robbery_defeats": [],
+                "generosity": [],
+            },
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1237,6 +1237,80 @@ class GameStore:
         with self._lock:
             return self._final_ranking(self._connection, chat_id)
 
+    def _final_activity_rankings(
+        self, connection: sqlite3.Connection, chat_id: int
+    ) -> dict[str, list[dict]]:
+        ranking_queries = {
+            "sisal_plays": """SELECT u.user_id, u.username, u.display_name,
+                                      COUNT(*) AS plays, SUM(b.cost) AS coins
+                               FROM sisal_bets b
+                               JOIN users u ON u.chat_id = b.chat_id AND u.user_id = b.user_id
+                               JOIN groups g ON g.chat_id = b.chat_id
+                               WHERE b.chat_id = ? AND g.started_at IS NOT NULL
+                                 AND julianday(b.created_at) >= julianday(g.started_at)
+                               GROUP BY u.user_id, u.username, u.display_name
+                               ORDER BY plays DESC, u.display_name COLLATE NOCASE, u.user_id
+                               LIMIT 3""",
+            "sisal_coins": """SELECT u.user_id, u.username, u.display_name,
+                                      SUM(b.cost) AS coins, COUNT(*) AS plays
+                               FROM sisal_bets b
+                               JOIN users u ON u.chat_id = b.chat_id AND u.user_id = b.user_id
+                               JOIN groups g ON g.chat_id = b.chat_id
+                               WHERE b.chat_id = ? AND g.started_at IS NOT NULL
+                                 AND julianday(b.created_at) >= julianday(g.started_at)
+                               GROUP BY u.user_id, u.username, u.display_name
+                               ORDER BY coins DESC, u.display_name COLLATE NOCASE, u.user_id
+                               LIMIT 3""",
+            "robbery_wins": """SELECT u.user_id, u.username, u.display_name,
+                                       COUNT(*) AS games
+                                FROM robberies r
+                                JOIN users u ON u.chat_id = r.chat_id AND u.user_id = r.attacker_id
+                                JOIN groups g ON g.chat_id = r.chat_id
+                                WHERE r.chat_id = ? AND r.outcome = 'vittoria'
+                                  AND g.started_at IS NOT NULL
+                                  AND julianday(r.created_at) >= julianday(g.started_at)
+                                GROUP BY u.user_id, u.username, u.display_name
+                                ORDER BY games DESC, u.display_name COLLATE NOCASE, u.user_id
+                                LIMIT 3""",
+            "robbery_losses": """SELECT u.user_id, u.username, u.display_name,
+                                          COUNT(*) AS games
+                                   FROM robberies r
+                                   JOIN users u ON u.chat_id = r.chat_id AND u.user_id = r.attacker_id
+                                   JOIN groups g ON g.chat_id = r.chat_id
+                                   WHERE r.chat_id = ? AND r.outcome = 'perdita'
+                                     AND g.started_at IS NOT NULL
+                                     AND julianday(r.created_at) >= julianday(g.started_at)
+                                   GROUP BY u.user_id, u.username, u.display_name
+                                   ORDER BY games DESC, u.display_name COLLATE NOCASE, u.user_id
+                                   LIMIT 3""",
+            "robbery_defeats": """SELECT u.user_id, u.username, u.display_name,
+                                           COUNT(*) AS games
+                                    FROM robberies r
+                                    JOIN users u ON u.chat_id = r.chat_id AND u.user_id = r.attacker_id
+                                    JOIN groups g ON g.chat_id = r.chat_id
+                                    WHERE r.chat_id = ? AND r.outcome = 'disfatta'
+                                      AND g.started_at IS NOT NULL
+                                      AND julianday(r.created_at) >= julianday(g.started_at)
+                                    GROUP BY u.user_id, u.username, u.display_name
+                                    ORDER BY games DESC, u.display_name COLLATE NOCASE, u.user_id
+                                    LIMIT 3""",
+            "generosity": """SELECT u.user_id, u.username, u.display_name,
+                                      SUM(-t.amount) AS coins
+                               FROM transactions t
+                               JOIN users u ON u.chat_id = t.chat_id AND u.user_id = t.user_id
+                               JOIN groups g ON g.chat_id = t.chat_id
+                               WHERE t.chat_id = ? AND t.kind = 'transfer_out'
+                                 AND g.started_at IS NOT NULL
+                                 AND julianday(t.created_at) >= julianday(g.started_at)
+                               GROUP BY u.user_id, u.username, u.display_name
+                               ORDER BY coins DESC, u.display_name COLLATE NOCASE, u.user_id
+                               LIMIT 3""",
+        }
+        return {
+            ranking_name: [dict(row) for row in connection.execute(query, (chat_id,)).fetchall()]
+            for ranking_name, query in ranking_queries.items()
+        }
+
     def finalize_game(self, chat_id: int, at: datetime | None = None) -> dict:
         finished_at = self._local_datetime(at).isoformat()
         with self._lock, self._connection:
@@ -1251,6 +1325,12 @@ class GameStore:
                     "INSERT INTO final_results(chat_id, ranking_json, finished_at) VALUES (?, ?, ?)",
                     (chat_id, json.dumps(ranking, ensure_ascii=False), finished_at),
                 )
+            activity_rankings = self._final_activity_rankings(self._connection, chat_id)
         winner_balance = ranking[0]["balance"] if ranking else None
         winners = [user for user in ranking if user["balance"] == winner_balance] if ranking else []
-        return {"ranking": ranking, "winners": winners, "winning_balance": winner_balance}
+        return {
+            "ranking": ranking,
+            "winners": winners,
+            "winning_balance": winner_balance,
+            "activity_rankings": activity_rankings,
+        }
