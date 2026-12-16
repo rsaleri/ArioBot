@@ -367,7 +367,7 @@ class GameStore:
         ) or len(set(chosen)) != len(chosen):
             raise InvalidSisalBet("Scegli da 1 a 5 numeri diversi, compresi tra 1 e 50.")
 
-        costs = (0, 1, 2, 3, 4, 5)
+        costs = (0, 1, 2, 4, 8, 16)
         prizes = (0, 3, 11, 112, 3220, 353130)
         cost = costs[len(chosen)]
         event_key = event_key or str(uuid.uuid4())

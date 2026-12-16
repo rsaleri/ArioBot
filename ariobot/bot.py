@@ -70,7 +70,7 @@ HELP_TEXT = (
     "• `/startSisal` e `/stopSisal` attivano o disattivano il Sisal nel gruppo (solo amministratori).\n"
     "• `/help` mostra queste informazioni.\n\n"
     "🎰 *Sisal*\n"
-    "• Costo della puntata: 1 ArioCoin per ogni numero puntato (max 5).\n"
+    "• Costo della puntata: 1 numero = 1, 2 = 2, 3 = 4, 4 = 8, 5 = 16 ArioCoin.\n"
     "• Vengono estratti 6 numeri distinti tra 1 e 50; i premi per 1, 2, 3, 4 o 5 numeri indovinati sono rispettivamente 3, 11, 112, 3.220 e 353.130 ArioCoin.\n"
     "• A mezzanotte le puntate del giorno vengono redistribuite tra i partecipanti: chi ha il saldo più basso riceve una quota maggiore.\n\n"
     "🎲 *Sfida a dadi*\n"
