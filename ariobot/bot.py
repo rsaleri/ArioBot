@@ -66,11 +66,11 @@ HELP_TEXT = (
     "• `/ruba @username quantità` (anche senza `@`) o `/ruba ID quantità`; puoi anche "
     "usare una menzione o rispondere a un messaggio con `/ruba quantità`. Fa partire una sfida a dadi in stile Risiko spiegata più sotto.\n"
     "• `/classifica` mostra i saldi e gli username o nomi cliccabili.\n"
-    "• `/sisal 1 2 3` punta da 1 a 5 numeri distinti tra 1 e 50, se un amministratore ha attivato il Sisal.\n"
+    "• `/sisal` fa scegliere al bot da 1 a 5 numeri casuali per 1 ArioCoin; `/sisal 1 2 3` punta i numeri indicati, se un amministratore ha attivato il Sisal.\n"
     "• `/startSisal` e `/stopSisal` attivano o disattivano il Sisal nel gruppo (solo amministratori).\n"
     "• `/help` mostra queste informazioni.\n\n"
     "🎰 *Sisal*\n"
-    "• Costo della puntata: 1 numero = 1, 2 = 2, 3 = 4, 4 = 8, 5 = 16 ArioCoin.\n"
+    "• Senza numeri il bot ne sceglie da 1 a 5 a caso e la puntata costa 1 ArioCoin; scegliendoli, il costo è 1, 2, 4, 8 o 16 ArioCoin per 1, 2, 3, 4 o 5 numeri.\n"
     "• Vengono estratti 6 numeri distinti tra 1 e 50; i premi per 1, 2, 3, 4 o 5 numeri indovinati sono rispettivamente 3, 11, 112, 3.220 e 353.130 ArioCoin.\n"
     "• A mezzanotte le puntate del giorno vengono redistribuite tra i partecipanti: chi ha il saldo più basso riceve una quota maggiore.\n\n"
     "🎲 *Sfida a dadi*\n"
@@ -271,7 +271,7 @@ async def _set_sisal_command(
     _store(context).set_sisal_enabled(chat.id, enabled, message.date)
     if enabled:
         await message.reply_text("🎰 Sisal attivato in questo gruppo. Più negri entrano, più bestie si vedono!\n"
-                                 "Usate `/sisal numero numero numero...` per giocare\n"
+                                 "Usate `/sisal` per una giocata casuale da 1 ArioCoin o `/sisal numero numero...` per scegliere i numeri\n"
                                  "In /help ci sono costi e possibili vincite")
     else:
         await message.reply_text("🎰 Avete rotto il cazzo una volta di troppo, eh, negri? E allora basta Sisal per voi!")
@@ -298,8 +298,8 @@ async def sisal_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
         return
     if not actor:
         return
-    if not 1 <= len(context.args) <= 5:
-        await message.reply_text("Se non sai contare forse è meglio se non giochi... Devi scrivere così: /sisal numero [numero ...] — scegli da 1 a 5 numeri diversi tra 1 e 50.")
+    if len(context.args) > 5:
+        await message.reply_text("Se non sai contare forse è meglio se non giochi... Devi scrivere così: /sisal [numero ...] — scegli da 1 a 5 numeri diversi tra 1 e 50 oppure lascia vuoto per una giocata casuale da 1 ArioCoin.")
         return
     numbers = []
     for argument in context.args:

@@ -517,6 +517,67 @@ class GameStoreTests(unittest.TestCase):
                 self.assertEqual(result["user"]["balance"], 500000 - cost + prize)
                 self.assertEqual(self.store.user(-100, 10)["balance"], 500000 - cost + prize)
 
+    def test_sisal_random_bet_selects_one_to_five_numbers_for_one_coin(self):
+        self.store.set_sisal_enabled(-100, True, self.now)
+        expected_prizes = (0, 3, 11, 112, 3220, 353130)
+
+        for count in range(1, 6):
+            with self.subTest(count=count):
+                with self.store._connection:
+                    self.store._connection.execute(
+                        "UPDATE users SET balance = 500000 WHERE chat_id = -100 AND user_id = 10"
+                    )
+                numbers = list(range(1, count + 1))
+                drawn_numbers = numbers + list(range(10, 16 - count))
+                with (
+                    patch("ariobot.game.random.randint", return_value=count) as choose_count,
+                    patch(
+                        "ariobot.game.random.sample",
+                        side_effect=[numbers, drawn_numbers],
+                    ) as choose_numbers,
+                ):
+                    result = self.store.sisal(
+                        -100, 10, [], at=self.now, event_key=f"sisal-random-{count}"
+                    )
+
+                choose_count.assert_called_once_with(1, 5)
+                self.assertEqual(
+                    choose_numbers.call_args_list,
+                    [
+                        unittest.mock.call(range(1, 51), count),
+                        unittest.mock.call(range(1, 51), 6),
+                    ],
+                )
+                self.assertEqual(result["numbers"], numbers)
+                self.assertEqual(result["cost"], 1)
+                self.assertEqual(result["matches"], count)
+                self.assertEqual(result["prize"], expected_prizes[count])
+                self.assertEqual(result["user"]["balance"], 500000 - 1 + expected_prizes[count])
+                saved_bet = self.store._connection.execute(
+                    "SELECT numbers, cost FROM sisal_bets WHERE chat_id = ? AND event_key = ?",
+                    (-100, f"sisal-random-{count}"),
+                ).fetchone()
+                self.assertEqual((saved_bet["numbers"], saved_bet["cost"]), (json.dumps(numbers), 1))
+
+    def test_sisal_random_duplicate_reuses_saved_numbers_without_charging_twice(self):
+        self.store.set_sisal_enabled(-100, True, self.now)
+        with (
+            patch("ariobot.game.random.randint", return_value=3) as choose_count,
+            patch(
+                "ariobot.game.random.sample",
+                side_effect=[[1, 2, 3], [10, 11, 12, 13, 14, 15]],
+            ) as choose_numbers,
+        ):
+            first = self.store.sisal(-100, 10, [], at=self.now, event_key="sisal-random-duplicate")
+            self.store.set_sisal_enabled(-100, False, self.now)
+            duplicate = self.store.sisal(-100, 10, [], at=self.now, event_key="sisal-random-duplicate")
+
+        choose_count.assert_called_once_with(1, 5)
+        self.assertEqual(choose_numbers.call_count, 2)
+        self.assertEqual(first["numbers"], duplicate["numbers"])
+        self.assertTrue(duplicate["duplicate"])
+        self.assertEqual(self.store.user(-100, 10)["balance"], 49)
+
     def test_sisal_without_matches_deducts_only_the_stake(self):
         self.store.set_sisal_enabled(-100, True, self.now)
         with patch("ariobot.game.random.sample", return_value=[10, 11, 12, 13, 14, 15]):
@@ -534,7 +595,7 @@ class GameStoreTests(unittest.TestCase):
         with self.assertRaises(SisalDisabled):
             self.store.sisal(-100, 10, [1], at=self.now, event_key="disabled")
         self.store.set_sisal_enabled(-100, True, self.now)
-        for numbers in ([], [1, 2, 3, 4, 5, 6], [0], [51], [1, 1], [True]):
+        for numbers in ([1, 2, 3, 4, 5, 6], [0], [51], [1, 1], [True]):
             with self.subTest(numbers=numbers):
                 with self.assertRaises(InvalidSisalBet):
                     self.store.sisal(-100, 10, numbers, at=self.now)
@@ -551,6 +612,19 @@ class GameStoreTests(unittest.TestCase):
         self.assertEqual(
             self.store._connection.execute("SELECT COUNT(*) FROM sisal_bets").fetchone()[0], 0
         )
+
+        with self.store._connection:
+            self.store._connection.execute(
+                "UPDATE users SET balance = 0 WHERE chat_id = -100 AND user_id = 10"
+            )
+        with (
+            patch("ariobot.game.random.randint") as choose_count,
+            patch("ariobot.game.random.sample") as choose_numbers,
+        ):
+            with self.assertRaises(InsufficientFunds):
+                self.store.sisal(-100, 10, [], at=self.now, event_key="random-insufficient")
+        choose_count.assert_not_called()
+        choose_numbers.assert_not_called()
 
     def test_sisal_requires_active_season_and_is_enabled_separately_per_group(self):
         self.store.start_game(-200, self.now)

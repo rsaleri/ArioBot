@@ -360,17 +360,18 @@ class GameStore:
         event_key: str | None = None,
     ) -> dict:
         chosen = tuple(numbers)
-        if not 1 <= len(chosen) <= 5 or any(
+        automatic = not chosen
+        if not automatic and (not 1 <= len(chosen) <= 5 or any(
             not isinstance(number, int)
             or isinstance(number, bool)
             or not 1 <= number <= 50
             for number in chosen
-        ) or len(set(chosen)) != len(chosen):
+        ) or len(set(chosen)) != len(chosen)):
             raise InvalidSisalBet("Scegli da 1 a 5 numeri diversi, compresi tra 1 e 50.")
 
         costs = (0, 1, 2, 4, 8, 16)
         prizes = (0, 3, 11, 112, 3220, 353130)
-        cost = costs[len(chosen)]
+        cost = 1 if automatic else costs[len(chosen)]
         event_key = event_key or str(uuid.uuid4())
         local_time = self._local_datetime(at)
         with self._lock, self._connection:
@@ -396,6 +397,8 @@ class GameStore:
                 raise UnknownUser("Devi prima scrivere un messaggio nel gruppo per partecipare.")
             if user["balance"] < cost:
                 raise InsufficientFunds(f"Non hai abbastanza ArioCoin: la puntata costa {cost}.")
+            if automatic:
+                chosen = tuple(sorted(random.sample(range(1, 51), random.randint(1, 5))))
             if user["balance"] - cost > _SQLITE_INTEGER_MAX - prizes[len(chosen)]:
                 raise InvalidSisalBet("Il saldo non può superare il limite degli interi SQLite in caso di vincita.")
 

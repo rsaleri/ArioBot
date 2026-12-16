@@ -535,6 +535,28 @@ class BotStartCommandTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("risultato già registrato", self.message.reply_text.await_args.args[0])
         self.assertIn("Numeri estratti: 1, 10, 11, 12, 13, 14", self.message.reply_text.await_args.args[0])
 
+    async def test_sisal_without_numbers_uses_random_numbers_for_one_coin(self):
+        self.store.start_game(-600, self.message.date)
+        self.store.set_sisal_enabled(-600, True, self.message.date)
+        context = SimpleNamespace(
+            application=SimpleNamespace(bot_data={"game_store": self.store}),
+            args=[],
+        )
+        with (
+            patch("ariobot.game.random.randint", return_value=2) as choose_count,
+            patch(
+                "ariobot.game.random.sample",
+                side_effect=[[3, 7], [3, 20, 21, 22, 23, 24]],
+            ) as choose_numbers,
+        ):
+            await sisal_command(self.update, context)
+
+        choose_count.assert_called_once_with(1, 5)
+        self.assertEqual(choose_numbers.call_count, 2)
+        self.assertIn("Numeri giocati: 3, 7", self.message.reply_text.await_args.args[0])
+        self.assertIn("Puntata: 1 ArioCoin", self.message.reply_text.await_args.args[0])
+        self.assertEqual(self.store.user(-600, 60)["balance"], 52)
+
     async def test_sisal_command_rejects_duplicate_or_out_of_range_numbers(self):
         self.store.start_game(-600, self.message.date)
         self.store.set_sisal_enabled(-600, True, self.message.date)
