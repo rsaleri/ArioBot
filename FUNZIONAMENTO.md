@@ -36,7 +36,7 @@ I messaggi inviati prima dell'avvio non vengono recuperati retroattivamente. Una
 
 ## Comandi
 
-I comandi di gioco sono destinati ai gruppi. `/help` può essere richiesto anche prima dell'avvio; gli altri comandi che dipendono dalla partita segnalano che deve essere avviata o che non è attiva.
+I comandi di gioco sono destinati ai gruppi e vengono eseguiti solo quando arrivano come nuovi messaggi: modificare un messaggio che contiene un comando non lo esegue di nuovo. `/help` può essere richiesto anche prima dell'avvio; gli altri comandi che dipendono dalla partita segnalano che deve essere avviata o che non è attiva.
 
 | Comando | Comportamento |
 | --- | --- |

@@ -806,15 +806,21 @@ async def _recover_missed_days(application: Application) -> None:
 def build_application(token: str, store: GameStore) -> Application:
     application = Application.builder().token(token).build()
     application.bot_data["game_store"] = store
-    application.add_handler(CommandHandler("start", start_command))
-    application.add_handler(CommandHandler("help", help_command))
-    application.add_handler(CommandHandler("indizio", hint_command))
-    application.add_handler(CommandHandler("invia", transfer_command))
-    application.add_handler(CommandHandler("ruba", rob_command))
-    application.add_handler(CommandHandler("startSisal", start_sisal_command))
-    application.add_handler(CommandHandler("stopSisal", stop_sisal_command))
-    application.add_handler(CommandHandler("sisal", sisal_command))
-    application.add_handler(CommandHandler("classifica", leaderboard_command))
+    application.add_handler(CommandHandler("start", start_command, filters=filters.UpdateType.MESSAGE))
+    application.add_handler(CommandHandler("help", help_command, filters=filters.UpdateType.MESSAGE))
+    application.add_handler(CommandHandler("indizio", hint_command, filters=filters.UpdateType.MESSAGE))
+    application.add_handler(CommandHandler("invia", transfer_command, filters=filters.UpdateType.MESSAGE))
+    application.add_handler(CommandHandler("ruba", rob_command, filters=filters.UpdateType.MESSAGE))
+    application.add_handler(
+        CommandHandler("startSisal", start_sisal_command, filters=filters.UpdateType.MESSAGE)
+    )
+    application.add_handler(
+        CommandHandler("stopSisal", stop_sisal_command, filters=filters.UpdateType.MESSAGE)
+    )
+    application.add_handler(CommandHandler("sisal", sisal_command, filters=filters.UpdateType.MESSAGE))
+    application.add_handler(
+        CommandHandler("classifica", leaderboard_command, filters=filters.UpdateType.MESSAGE)
+    )
     application.add_handler(
         MessageHandler(filters.UpdateType.MESSAGE & filters.Sticker.ALL, sticker_response)
     )

@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 from zoneinfo import ZoneInfo
 
-from telegram import Update
+from telegram import Bot, Update, User
 from telegram.error import TelegramError
 from telegram.ext import CommandHandler
 
@@ -32,6 +32,133 @@ from ariobot.game import GameStore
 
 
 ROME = ZoneInfo("Europe/Rome")
+
+
+class BotCommandUpdateFilterTests(unittest.IsolatedAsyncioTestCase):
+    COMMANDS = (
+        "start",
+        "help",
+        "indizio",
+        "invia",
+        "ruba",
+        "startSisal",
+        "stopSisal",
+        "sisal",
+        "classifica",
+    )
+
+    def setUp(self):
+        self.tempdir = tempfile.TemporaryDirectory()
+        self.store = GameStore(Path(self.tempdir.name) / "game.sqlite3", game_year=2026)
+        self.bot = Bot("123:TEST_TOKEN")
+        self.bot._bot_user = User(id=123, first_name="Test Bot", is_bot=True, username="testbot")
+
+    def tearDown(self):
+        self.store.close()
+        self.tempdir.cleanup()
+
+    def make_update(self, update_type, message):
+        return Update.de_json(
+            {
+                "update_id": 1,
+                update_type: {
+                    "message_id": 10,
+                    "date": int(datetime(2026, 11, 12, 12, 0, tzinfo=ROME).timestamp()),
+                    "chat": {"id": -600, "type": "supergroup"},
+                    "from": {"id": 60, "is_bot": False, "first_name": "Alice"},
+                    "text": message,
+                    "entities": [
+                        {
+                            "type": "bot_command",
+                            "offset": 0,
+                            "length": len(message.split()[0]),
+                        }
+                    ],
+                },
+            },
+            self.bot,
+        )
+
+    def test_all_commands_accept_new_messages_but_not_edits_or_reactions(self):
+        application = build_application("123:TEST_TOKEN", self.store)
+        command_handlers = {
+            next(iter(handler.commands)): handler
+            for handlers in application.handlers.values()
+            for handler in handlers
+            if isinstance(handler, CommandHandler)
+        }
+        reaction = Update.de_json(
+            {
+                "update_id": 2,
+                "message_reaction": {
+                    "chat": {"id": -600, "type": "supergroup"},
+                    "message_id": 10,
+                    "date": int(datetime(2026, 11, 12, 12, 1, tzinfo=ROME).timestamp()),
+                    "old_reaction": [],
+                    "new_reaction": [{"type": "emoji", "emoji": "🔥"}],
+                    "user": {"id": 61, "is_bot": False, "first_name": "Bob"},
+                },
+            },
+            self.bot,
+        )
+
+        self.assertEqual(set(command_handlers), {command.lower() for command in self.COMMANDS})
+        for command in self.COMMANDS:
+            with self.subTest(command=command):
+                message = f"/{command}"
+                self.assertIsNotNone(command_handlers[command.lower()].check_update(
+                    self.make_update("message", message)
+                ))
+                self.assertFalse(command_handlers[command.lower()].check_update(
+                    self.make_update("edited_message", message)
+                ))
+                self.assertFalse(command_handlers[command.lower()].check_update(reaction))
+
+    async def test_reaction_after_command_still_scores_without_matching_a_command(self):
+        application = build_application("123:TEST_TOKEN", self.store)
+        command_handlers = [
+            handler
+            for handlers in application.handlers.values()
+            for handler in handlers
+            if isinstance(handler, CommandHandler)
+        ]
+        now = datetime(2026, 11, 12, 12, 0, tzinfo=ROME)
+        self.store.start_game(-600, now)
+        self.store.record_message(-600, 10, 60, "alice", "Alice", now)
+        secret = self.store.get_daily_reaction(-600, now.date())
+        command = self.make_update("message", "/classifica")
+        reaction = Update.de_json(
+            {
+                "update_id": 2,
+                "message_reaction": {
+                    "chat": {"id": -600, "type": "supergroup"},
+                    "message_id": 10,
+                    "date": int(datetime(2026, 11, 12, 12, 1, tzinfo=ROME).timestamp()),
+                    "old_reaction": [],
+                    "new_reaction": [{"type": "emoji", "emoji": secret}],
+                    "user": {"id": 61, "is_bot": False, "first_name": "Bob"},
+                },
+            },
+            self.bot,
+        )
+        context = SimpleNamespace(
+            application=SimpleNamespace(
+                bot_data={"game_store": self.store},
+                bot=SimpleNamespace(send_message=AsyncMock()),
+            )
+        )
+
+        self.assertIsNotNone(next(
+            handler for handler in command_handlers if "classifica" in handler.commands
+        ).check_update(command))
+        await reaction_update(reaction, context)
+
+        self.assertTrue(all(not handler.check_update(reaction) for handler in command_handlers))
+        self.assertEqual(self.store.user(-600, 60)["balance"], 51)
+        reaction_transactions = self.store._connection.execute(
+            "SELECT COUNT(*) FROM transactions WHERE chat_id = -600 AND kind = 'reaction'"
+        ).fetchone()[0]
+        self.assertEqual(reaction_transactions, 1)
 
 
 class BotSeasonEndTests(unittest.IsolatedAsyncioTestCase):
