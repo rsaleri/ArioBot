@@ -154,7 +154,7 @@ class BotCommandUpdateFilterTests(unittest.IsolatedAsyncioTestCase):
         await reaction_update(reaction, context)
 
         self.assertTrue(all(not handler.check_update(reaction) for handler in command_handlers))
-        self.assertEqual(self.store.user(-600, 60)["balance"], 51)
+        self.assertEqual(self.store.user(-600, 60)["balance"], 60)
         reaction_transactions = self.store._connection.execute(
             "SELECT COUNT(*) FROM transactions WHERE chat_id = -600 AND kind = 'reaction'"
         ).fetchone()[0]
@@ -188,7 +188,7 @@ class BotSeasonEndTests(unittest.IsolatedAsyncioTestCase):
             mocked_datetime.now.return_value = datetime(2026, 12, 25, 0, 0, tzinfo=ROME)
             await midnight_job(context)
 
-        self.assertEqual(self.store.close_day(-500, date(2026, 12, 24))[0]["coins"], 1)
+        self.assertEqual(self.store.close_day(-500, date(2026, 12, 24))[0]["coins"], 10)
         self.assertEqual(self.send_message.await_count, 2)
         messages = [call.args[1] for call in self.send_message.await_args_list]
         self.assertIn("2026-12-24", messages[0])
@@ -245,8 +245,8 @@ class BotSeasonEndTests(unittest.IsolatedAsyncioTestCase):
             self.store.sisal(-500, 50, [1, 2, 3, 4, 5], last_moment, "midnight-pool")
 
         async def verify_settlement_before_announcement(*args, **kwargs):
-            self.assertEqual(self.store.user(-500, 50)["balance"], 41)
-            self.assertEqual(self.store.user(-500, 51)["balance"], 60)
+            self.assertEqual(self.store.user(-500, 50)["balance"], 55)
+            self.assertEqual(self.store.user(-500, 51)["balance"], 55)
 
         self.send_message.side_effect = verify_settlement_before_announcement
         context = SimpleNamespace(application=self.application)
@@ -255,15 +255,17 @@ class BotSeasonEndTests(unittest.IsolatedAsyncioTestCase):
             await midnight_job(context)
 
         self.assertEqual(self.send_message.await_count, 2)
-        self.assertIn("1 ArioCoin guadagnati", self.send_message.await_args_list[0].args[1])
+        self.assertIn("10 ArioCoin guadagnati", self.send_message.await_args_list[0].args[1])
         self.assertNotIn("@bob", self.send_message.await_args_list[0].args[1])
-        self.assertIn("Vince @bob", self.send_message.await_args_list[1].args[1])
+        self.assertIn("Pareggio:", self.send_message.await_args_list[1].args[1])
+        self.assertIn("@bob", self.send_message.await_args_list[1].args[1])
+        self.assertIn("tg://user?id=50", self.send_message.await_args_list[1].args[1])
         self.assertEqual(
             self.store._connection.execute(
                 "SELECT SUM(amount) FROM transactions "
                 "WHERE chat_id = -500 AND kind = 'sisal_daily_distribution'"
             ).fetchone()[0],
-            31,
+            16,
         )
 
         recovered_store = GameStore(Path(self.tempdir.name) / "recovered.sqlite3", game_year=2026)
@@ -285,8 +287,8 @@ class BotSeasonEndTests(unittest.IsolatedAsyncioTestCase):
 
             self.assertEqual(recovery_send.await_count, 2)
             self.assertIn("Vince @bob", recovery_send.await_args_list[1].args[1])
-            self.assertEqual(recovered_store.user(-501, 52)["balance"], 40)
-            self.assertEqual(recovered_store.user(-501, 53)["balance"], 60)
+            self.assertEqual(recovered_store.user(-501, 52)["balance"], 45)
+            self.assertEqual(recovered_store.user(-501, 53)["balance"], 55)
         finally:
             recovered_store.close()
 
@@ -1031,7 +1033,7 @@ class BotReactionUpdateTests(unittest.IsolatedAsyncioTestCase):
         )
         await reaction_update(chat_message_update, self.context)
 
-        self.assertEqual(self.store.user(-700, 70)["balance"], 51)
+        self.assertEqual(self.store.user(-700, 70)["balance"], 60)
         self.assertIsNone(self.store.user(-700, 1087968824))
         self.assertEqual(
             self.store._connection.execute(
@@ -1060,7 +1062,7 @@ class BotReactionUpdateTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("message_id=1", logs.output[0])
         self.assertIn("user_id=71", logs.output[0])
         self.assertIn(self.secret, logs.output[0])
-        self.assertEqual(self.store.user(-700, 70)["balance"], 51)
+        self.assertEqual(self.store.user(-700, 70)["balance"], 60)
 
         update.update_id = 102
         update.message_reaction.old_reaction = [SimpleNamespace(emoji=self.secret)]
@@ -1071,7 +1073,7 @@ class BotReactionUpdateTests(unittest.IsolatedAsyncioTestCase):
         txs = self.store._connection.execute(
             "SELECT amount FROM transactions WHERE chat_id = -700 AND kind = 'reaction'"
         ).fetchall()
-        self.assertEqual([row["amount"] for row in txs], [1, -1])
+        self.assertEqual([row["amount"] for row in txs], [10, -10])
 
     async def test_self_reaction_warns_once_and_does_not_score_username(self):
         update = SimpleNamespace(
@@ -1169,7 +1171,7 @@ class BotReactionUpdateTests(unittest.IsolatedAsyncioTestCase):
         await reaction_update(self_reaction_update, self.context)
 
         self.assertEqual(self.send_message.await_count, 0)
-        self.assertEqual(self.store.user(-700, 70)["balance"], 51)
+        self.assertEqual(self.store.user(-700, 70)["balance"], 60)
 
 
 class BotStickerResponseTests(unittest.IsolatedAsyncioTestCase):

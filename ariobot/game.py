@@ -18,6 +18,7 @@ from zoneinfo import ZoneInfo
 LOGGER = logging.getLogger(__name__)
 _SQLITE_INTEGER_MAX = (1 << 63) - 1
 ANONYMOUS_ADMIN_ID = 1087968824
+REACTION_REWARD = 10
 
 
 DEFAULT_REACTIONS = (
@@ -728,9 +729,10 @@ class GameStore:
                     event_key,
                 )
                 return 0
+            amount = delta * REACTION_REWARD
             self._connection.execute(
                 "UPDATE users SET balance = balance + ? WHERE chat_id = ? AND user_id = ?",
-                (delta, chat_id, message["sender_id"]),
+                (amount, chat_id, message["sender_id"]),
             )
             self._connection.execute(
                 """INSERT INTO transactions
@@ -739,7 +741,7 @@ class GameStore:
                 (
                     chat_id,
                     message["sender_id"],
-                    delta,
+                    amount,
                     day_text,
                     f"reaction:{chat_id}:{event_key}",
                     str(message_id),
@@ -747,7 +749,7 @@ class GameStore:
                 ),
             )
             transaction_user_id = message["sender_id"]
-            transaction_amount = delta
+            transaction_amount = amount
         LOGGER.info(
             "reaction transaction committed chat_id=%s message_id=%s event_key=%s "
             "user_id=%s amount=%s day=%s",

@@ -249,23 +249,23 @@ class GameStoreTests(unittest.TestCase):
         with self.assertLogs("ariobot.game", level="INFO") as logs:
             self.assertEqual(
                 self.store.process_reaction_update(-100, 1, day, [], [secret], "u1", self.now),
-                1,
+                10,
             )
         self.assertTrue(any("matches_daily_reaction=True" in entry for entry in logs.output))
         self.assertTrue(any("transaction committed" in entry for entry in logs.output))
-        self.assertEqual(self.store.user(-100, 10)["balance"], 51)
+        self.assertEqual(self.store.user(-100, 10)["balance"], 60)
         with self.assertLogs("ariobot.game", level="INFO") as logs:
             self.assertEqual(
                 self.store.process_reaction_update(-100, 1, day, [], [secret], "u1", self.now),
                 0,
             )
         self.assertTrue(any("duplicate" in entry for entry in logs.output))
-        self.assertEqual(self.store.process_reaction_update(-100, 1, day, [secret], [], "u2", self.now), -1)
+        self.assertEqual(self.store.process_reaction_update(-100, 1, day, [secret], [], "u2", self.now), -10)
         self.assertEqual(self.store.user(-100, 10)["balance"], 50)
         txs = self.store._connection.execute(
             "SELECT amount FROM transactions WHERE chat_id = -100 AND kind = 'reaction'"
         ).fetchall()
-        self.assertEqual([row["amount"] for row in txs], [1, -1])
+        self.assertEqual([row["amount"] for row in txs], [10, -10])
 
     def test_self_daily_reaction_does_not_change_balance_or_debit_on_removal(self):
         day = date(2026, 11, 12)
@@ -494,7 +494,7 @@ class GameStoreTests(unittest.TestCase):
 
     def test_sisal_costs_and_prizes_for_each_number_count(self):
         self.store.set_sisal_enabled(-100, True, self.now)
-        expected = ((1, 1, 3), (2, 3, 11), (3, 7, 112), (4, 15, 3220), (5, 31, 353130))
+        expected = ((1, 1, 3), (2, 2, 11), (3, 4, 112), (4, 8, 3220), (5, 16, 353130))
 
         for count, cost, prize in expected:
             with self.subTest(count=count):
@@ -524,11 +524,11 @@ class GameStoreTests(unittest.TestCase):
 
         self.assertEqual(result["matches"], 0)
         self.assertEqual(result["prize"], 0)
-        self.assertEqual(self.store.user(-100, 10)["balance"], 47)
+        self.assertEqual(self.store.user(-100, 10)["balance"], 48)
         transactions = self.store._connection.execute(
             "SELECT kind, amount FROM transactions WHERE event_key LIKE 'sisal:-100:sisal-loss:%'"
         ).fetchall()
-        self.assertEqual([(row["kind"], row["amount"]) for row in transactions], [("sisal_out", -3)])
+        self.assertEqual([(row["kind"], row["amount"]) for row in transactions], [("sisal_out", -2)])
 
     def test_sisal_validates_enablement_numbers_and_funds_before_drawing(self):
         with self.assertRaises(SisalDisabled):
@@ -541,13 +541,13 @@ class GameStoreTests(unittest.TestCase):
 
         with self.store._connection:
             self.store._connection.execute(
-                "UPDATE users SET balance = 2 WHERE chat_id = -100 AND user_id = 10"
+                "UPDATE users SET balance = 1 WHERE chat_id = -100 AND user_id = 10"
             )
         with patch("ariobot.game.random.sample") as draw:
             with self.assertRaises(InsufficientFunds):
                 self.store.sisal(-100, 10, [1, 2], at=self.now)
         draw.assert_not_called()
-        self.assertEqual(self.store.user(-100, 10)["balance"], 2)
+        self.assertEqual(self.store.user(-100, 10)["balance"], 1)
         self.assertEqual(
             self.store._connection.execute("SELECT COUNT(*) FROM sisal_bets").fetchone()[0], 0
         )
@@ -787,6 +787,7 @@ class GameStoreTests(unittest.TestCase):
         self.store.process_reaction_update(-100, 2, day, [], [secret, secret], "b", self.now)
         ranking = self.store.daily_ranking(-100, day)
         self.assertEqual([entry["user_id"] for entry in ranking], [20, 10])
+        self.assertEqual([entry["coins"] for entry in ranking], [20, 10])
         first_close = self.store.close_day(-100, day)
         self.store.process_reaction_update(-100, 1, day, [secret], [], "c", self.now)
         second_close = self.store.close_day(-100, day)
@@ -810,7 +811,7 @@ class GameStoreTests(unittest.TestCase):
         self.assertEqual(ranking, [])
         self.assertEqual(
             [self.store.user(-100, user_id)["balance"] for user_id in (10, 20, 30)],
-            [100, 190, 310],
+            [100, 195, 305],
         )
         payouts = self.store._connection.execute(
             "SELECT user_id, amount FROM transactions "
@@ -818,8 +819,8 @@ class GameStoreTests(unittest.TestCase):
             "ORDER BY user_id",
             (self.now.date().isoformat(),),
         ).fetchall()
-        self.assertEqual([(row["user_id"], row["amount"]) for row in payouts], [(10, 31), (20, 21), (30, 10)])
-        self.assertEqual(sum(row["amount"] for row in payouts), 62)
+        self.assertEqual([(row["user_id"], row["amount"]) for row in payouts], [(10, 16), (20, 11), (30, 5)])
+        self.assertEqual(sum(row["amount"] for row in payouts), 32)
         self.assertEqual(self.store.close_day(-100, self.now.date()), ranking)
         self.assertEqual(
             self.store._connection.execute(
@@ -888,7 +889,7 @@ class GameStoreTests(unittest.TestCase):
                 "AND day = ? AND kind = 'sisal_daily_distribution'",
                 (next_day.date().isoformat(),),
             ).fetchone()[0],
-            3,
+            2,
         )
         self.assertEqual(
             self.store._connection.execute(
@@ -922,7 +923,7 @@ class GameStoreTests(unittest.TestCase):
         with self.store._connection:
             self.store._connection.execute(
                 "UPDATE users SET balance = ? WHERE chat_id = -100 AND user_id = 10",
-                (max_balance - 5,),
+                (max_balance - 4,),
             )
             self.store._connection.execute(
                 "UPDATE users SET balance = 100 WHERE chat_id = -100 AND user_id = 20"
@@ -988,7 +989,7 @@ class GameStoreTests(unittest.TestCase):
         self.store.record_message(-100, 3, 10, "alice", "Alice", last_message)
         self.assertEqual(
             self.store.process_reaction_update(-100, 3, last_day, [], [secret], "last-day", last_message),
-            1,
+            10,
         )
         self.store.transfer(-100, 10, 20, 1, at=last_message, event_key="last-day-transfer")
         with self.assertRaises(InactiveGame):

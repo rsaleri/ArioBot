@@ -53,7 +53,7 @@ HELP_TEXT = (
     "• Non tutte le reaction danno punti, solamente _la reaction del giorno_\n\n"
     "😨 *E qual è la reaction del giorno?*\n"
     "• È un segreto!\n"
-    "• Ogni reaction del giorno ricevuta su un tuo messaggio vale 1 ArioCoin; se viene rimossa, il punto viene stornato.\n"
+    "• Ogni reaction del giorno ricevuta su un tuo messaggio vale 10 ArioCoin; se viene rimossa, i punti vengono stornati.\n"
     "• Non puoi assegnarti punti reagendo ai tuoi messaggi... cioè, puoi reagire "
     "ai tuoi messaggi cercando di darti la reaction del giorno, _ma io non lo consiglio_ 😏.\n"
     "• La reaction cambia ogni giorno: usa /indizio e prova a indovinare quale potrebbe essere.\n"
