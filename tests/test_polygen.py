@@ -11,6 +11,7 @@ from ariobot.bot import _generate_polygen_reply
 ROOT = Path(__file__).resolve().parents[1]
 POLYGEN = ROOT / "polygen" / "polygen"
 GRAMMAR = ROOT / "polygen" / "ario.grm"
+CAMUSSO_GRAMMAR = ROOT / "polygen" / "camusso.grm"
 
 
 class PolygenGrammarTests(unittest.TestCase):
@@ -79,6 +80,11 @@ class PolygenGrammarTests(unittest.TestCase):
 
     def test_bot_reply_generator_uses_the_ario_grammar(self):
         response = _generate_polygen_reply()
+
+        self.assertTrue(response)
+
+    def test_bot_reply_generator_uses_the_camusso_grammar(self):
+        response = _generate_polygen_reply(CAMUSSO_GRAMMAR)
 
         self.assertTrue(response)
 

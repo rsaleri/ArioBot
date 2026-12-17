@@ -65,6 +65,7 @@ Gli aggiornamenti delle reaction non sono retroattivi: messaggi precedenti all'a
 - `/startSisal` e `/stopSisal`: attivano o disattivano Sisal nel gruppo; sono riservati agli amministratori.
 - `/sisal`: fa scegliere al bot da 1 a 5 numeri distinti casuali tra 1 e 50 per 1 ArioCoin. Con `/sisal 1 2 3` si possono scegliere da 1 a 5 numeri: la puntata costa rispettivamente 1, 2, 4, 8 o 16 ArioCoin. Vengono estratti 6 numeri distinti. I premi per 1, 2, 3, 4 o 5 numeri indovinati sono 3, 11, 112, 3.220 e 353.130 ArioCoin. A mezzanotte il totale delle puntate del giorno viene redistribuito tra tutti gli utenti registrati entro quel giorno, con quote proporzionali maggiori per chi ha un saldo più basso; Sisal è disattivato inizialmente e ogni gruppo ne gestisce lo stato in modo indipendente.
 - `/help`: mostra le regole del gioco.
+- `/camusso`: genera una frase dell'appuntato Camusso con Polygen nei gruppi, anche prima dell'avvio della partita.
 - `/start`: avvia la partita nel gruppo; è riservato agli amministratori.
 
 All'apertura, una migrazione automatica rimuove dai database esistenti l'account Telegram speciale degli amministratori anonimi: cancella i suoi utenti, messaggi e transazioni e lo esclude dalle classifiche giornaliere e finali già salvate. La migrazione è ripetibile e non modifica o ricalcola i saldi degli altri utenti; conserva inoltre i dati non riferiti a quell'account. I gruppi presenti nei database creati con versioni precedenti non risultano avviati: serve comunque `/start`. Messaggi e reaction precedenti all'avvio non generano nuovi punti.
@@ -81,12 +82,13 @@ python -m unittest discover -s tests -v
 
 ## Grammatica Polygen
 
-La grammatica `polygen/ario.grm` genera monologhi da bar e battute originali, con un narratore sicuro di sé, analogie improbabili e amici che provano a interromperlo. Per generare cinque testi, mostrare le informazioni sulla grammatica o ottenere una sola battuta:
+La grammatica `polygen/ario.grm` genera monologhi da bar e battute originali, con un narratore sicuro di sé, analogie improbabili e amici che provano a interromperlo. La grammatica `polygen/camusso.grm` genera invece frasi dell'appuntato Camusso ed è usata dal comando `/camusso`. Per generare cinque testi, mostrare le informazioni sulla grammatica o ottenere una sola battuta:
 
 ```bash
 polygen/polygen -X 5 polygen/ario.grm
 polygen/polygen -info polygen/ario.grm
 polygen/polygen -S Frase polygen/ario.grm
+polygen/polygen polygen/camusso.grm
 ```
 
 L'eseguibile incluso è per Linux x86 a 32 bit; il container installa il runtime a 32 bit necessario su Linux x86_64. Su piattaforme non compatibili serve un eseguibile Polygen adatto. I test della grammatica lo saltano se il binario incluso non è eseguibile nell'ambiente corrente.

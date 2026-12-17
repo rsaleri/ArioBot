@@ -15,6 +15,7 @@ from ariobot.bot import (
     _format_final,
     _recover_missed_days,
     build_application,
+    camusso_command,
     capture_message,
     hint_command,
     leaderboard_command,
@@ -38,6 +39,7 @@ class BotCommandUpdateFilterTests(unittest.IsolatedAsyncioTestCase):
     COMMANDS = (
         "start",
         "help",
+        "camusso",
         "indizio",
         "invia",
         "ruba",
@@ -57,14 +59,17 @@ class BotCommandUpdateFilterTests(unittest.IsolatedAsyncioTestCase):
         self.store.close()
         self.tempdir.cleanup()
 
-    def make_update(self, update_type, message):
+    def make_update(self, update_type, message, chat_type="supergroup"):
         return Update.de_json(
             {
                 "update_id": 1,
                 update_type: {
                     "message_id": 10,
                     "date": int(datetime(2026, 11, 12, 12, 0, tzinfo=ROME).timestamp()),
-                    "chat": {"id": -600, "type": "supergroup"},
+                    "chat": {
+                        "id": 60 if chat_type == "private" else -600,
+                        "type": chat_type,
+                    },
                     "from": {"id": 60, "is_bot": False, "first_name": "Alice"},
                     "text": message,
                     "entities": [
@@ -113,6 +118,17 @@ class BotCommandUpdateFilterTests(unittest.IsolatedAsyncioTestCase):
                     self.make_update("edited_message", message)
                 ))
                 self.assertFalse(command_handlers[command.lower()].check_update(reaction))
+
+        self.assertFalse(
+            command_handlers["camusso"].check_update(
+                self.make_update("message", "/camusso", chat_type="private")
+            )
+        )
+        self.assertIsNotNone(
+            command_handlers["camusso"].check_update(
+                self.make_update("message", "/camusso", chat_type="group")
+            )
+        )
 
     async def test_reaction_after_command_still_scores_without_matching_a_command(self):
         application = build_application("123:TEST_TOKEN", self.store)
@@ -1237,6 +1253,56 @@ class BotReactionUpdateTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(self.send_message.await_count, 0)
         self.assertEqual(self.store.user(-700, 70)["balance"], 60)
+
+
+class BotCamussoCommandTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.reply_text = AsyncMock()
+        self.update = SimpleNamespace(
+            effective_message=SimpleNamespace(reply_text=self.reply_text),
+            effective_chat=SimpleNamespace(type="supergroup"),
+        )
+
+    async def test_camusso_generates_a_reply_in_groups_before_game_start(self):
+        with patch(
+            "ariobot.bot._generate_polygen_reply",
+            return_value="Una frase di Camusso.",
+        ) as generate_reply:
+            for chat_type in ("group", "supergroup"):
+                self.update.effective_chat = SimpleNamespace(type=chat_type)
+                await camusso_command(self.update, SimpleNamespace())
+
+        self.assertEqual(generate_reply.call_count, 2)
+        grammar_path = generate_reply.call_args.args[0]
+        self.assertEqual(grammar_path.name, "camusso.grm")
+        self.assertEqual(self.reply_text.await_count, 2)
+        self.assertTrue(all(
+            call.args == ("Una frase di Camusso.",)
+            for call in self.reply_text.await_args_list
+        ))
+
+    async def test_camusso_ignores_private_and_missing_chats(self):
+        with patch("ariobot.bot._generate_polygen_reply") as generate_reply:
+            for chat in (SimpleNamespace(type="private"), None):
+                self.update.effective_chat = chat
+                await camusso_command(self.update, SimpleNamespace())
+
+        generate_reply.assert_not_called()
+        self.reply_text.assert_not_awaited()
+
+    async def test_polygen_failure_sends_fallback_reply(self):
+        self.update.effective_chat = SimpleNamespace(type="group")
+        with patch(
+            "ariobot.bot._generate_polygen_reply",
+            side_effect=OSError("PolyGen non disponibile"),
+        ) as generate_reply:
+            with self.assertLogs("ariobot.bot", level="ERROR"):
+                await camusso_command(self.update, SimpleNamespace())
+
+        generate_reply.assert_called_once()
+        self.reply_text.assert_awaited_once_with(
+            "Datti una calmata, negro. Al momento sono più stupido di Emma, e ho detto tutto!"
+        )
 
 
 class BotStickerResponseTests(unittest.IsolatedAsyncioTestCase):

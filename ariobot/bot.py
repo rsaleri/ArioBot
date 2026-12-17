@@ -42,6 +42,7 @@ LOGGER = logging.getLogger(__name__)
 _SQLITE_INTEGER_MAX = (1 << 63) - 1
 _POLYGEN_EXECUTABLE = Path(__file__).resolve().parents[1] / "polygen" / "polygen"
 _POLYGEN_GRAMMAR = Path(__file__).resolve().parents[1] / "polygen" / "ario.grm"
+_CAMUSSO_GRAMMAR = Path(__file__).resolve().parents[1] / "polygen" / "camusso.grm"
 
 
 HELP_TEXT = (
@@ -69,6 +70,7 @@ HELP_TEXT = (
     "• `/classifica` mostra i saldi con i nomi visualizzati, senza menzioni Telegram.\n"
     "• `/sisal` fa scegliere al bot da 1 a 5 numeri casuali per 1 ArioCoin; `/sisal 1 2 3` punta i numeri indicati, se un amministratore ha attivato il Sisal.\n"
     "• `/startSisal` e `/stopSisal` attivano o disattivano il Sisal nel gruppo (solo amministratori).\n"
+    "• `/camusso` genera una frase dell'appuntato Camusso nel gruppo, anche prima dell'avvio della partita.\n"
     "• `/help` mostra queste informazioni.\n\n"
     "🎰 *Sisal*\n"
     "• Senza numeri il bot ne sceglie da 1 a 5 a caso e la puntata costa 1 ArioCoin; scegliendoli, il costo è 1, 2, 4, 8 o 16 ArioCoin per 1, 2, 3, 4 o 5 numeri.\n"
@@ -683,10 +685,10 @@ async def capture_message(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
     )
 
 
-def _generate_polygen_reply() -> str:
+def _generate_polygen_reply(grammar_path: Path = _POLYGEN_GRAMMAR) -> str:
     with tempfile.TemporaryDirectory(prefix="ariobot-polygen-") as directory:
-        grammar = Path(directory) / _POLYGEN_GRAMMAR.name
-        shutil.copyfile(_POLYGEN_GRAMMAR, grammar)
+        grammar = Path(directory) / grammar_path.name
+        shutil.copyfile(grammar_path, grammar)
         result = subprocess.run(
             [str(_POLYGEN_EXECUTABLE), str(grammar)],
             check=True,
@@ -698,6 +700,18 @@ def _generate_polygen_reply() -> str:
         if not response:
             raise RuntimeError("PolyGen ha prodotto una risposta vuota")
         return response
+
+
+async def camusso_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    message = update.effective_message
+    if not message or not _is_group(update):
+        return
+    try:
+        response = await asyncio.to_thread(_generate_polygen_reply, _CAMUSSO_GRAMMAR)
+    except (OSError, subprocess.SubprocessError, RuntimeError):
+        LOGGER.exception("Impossibile generare la risposta al comando /camusso con PolyGen")
+        response = "Datti una calmata, negro. Al momento sono più stupido di Emma, e ho detto tutto!"
+    await message.reply_text(response)
 
 
 async def sticker_response(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -842,6 +856,13 @@ def build_application(token: str, store: GameStore) -> Application:
     application.bot_data["game_store"] = store
     application.add_handler(CommandHandler("start", start_command, filters=filters.UpdateType.MESSAGE))
     application.add_handler(CommandHandler("help", help_command, filters=filters.UpdateType.MESSAGE))
+    application.add_handler(
+        CommandHandler(
+            "camusso",
+            camusso_command,
+            filters=filters.UpdateType.MESSAGE & filters.ChatType.GROUPS,
+        )
+    )
     application.add_handler(CommandHandler("indizio", hint_command, filters=filters.UpdateType.MESSAGE))
     application.add_handler(CommandHandler("invia", transfer_command, filters=filters.UpdateType.MESSAGE))
     application.add_handler(CommandHandler("ruba", rob_command, filters=filters.UpdateType.MESSAGE))

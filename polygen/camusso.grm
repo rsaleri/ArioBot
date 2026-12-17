@@ -1,0 +1,86 @@
+I ::=   "title:    Le frasi dell'appuntato Camusso\n"
+      ^ "author:   ArioBot\n"
+      ^ "language: italian\n"
+      ^ "status:   sperimentale\n"
+      ^ "topic:    Frasi improbabili di un agente in incognito\n"
+      ^ "audience: tutti\n"
+      ^ "disclaim: testi originali ispirati a un personaggio del Club Proeliator\n"
+      ^ "created:  17/12/26"
+;
+
+S ::= Minaccia ^ "!\n" ^ Preghiera ^ "!";
+
+Minaccia ::= "Non crediate" SottoMinaccia
+       | "Ci vedremo tutti davanti al" PersonaM
+       | "Vi vedrete tutti davanti alla" PersonaF
+       | "L'ultima circolare del" PersonaM "stabilisce chiaramente che devo riportare solamente _fumus commissi delicti_, non le vostre stronzate"
+       | "Ho un messaggio per voi da parte del" PersonaM ^ ", ma non credo vi meritiate nemmeno l'avviso di garanzia"
+       | "Ho un messaggio per voi da parte della" PersonaF ^ ", ma non credo vi meritiate nemmeno l'avviso di garanzia"
+       ;
+
+Preghiera ::= "Quindi dai" Appellativo ^"... smettete di" AzioneFastidiosa
+       | "Pertanto sarebbe carino se voi" Appellativo "vi deste" AzioneCorrettiva
+       ;
+
+Appellativo ::= "negri"
+       | "froci"
+       | "ricchioni"
+       | "stronzi"
+       | "quasi indiani"
+       ;
+
+AzioneFastidiosa ::= "rompere le palle"
+       | "rompere il cazzo"
+       | "farmi fare gli straordinari"
+       | "parlare di lotta armata senza poi fare mai nulla"
+       ;
+
+AzioneCorrettiva ::= "una regolata"
+       | "una manata sui coglioni"
+       | "uno schiaffo dopo esservi cagati in mano"
+       | "una guardata allo specchio e pensaste a tutto lo xanax che devo prendere per colpa vostra"
+       ;
+
+SottoMinaccia ::= "a tutto quello che leggete"
+       | "di essere immuni"
+       | "che il" PersonaM "avra' pieta'"
+       | "che la" PersonaF "avra' pieta'"
+       ;
+
+PersonaM ::= "giudice"
+       | "questore"
+       | "maresciallo"
+       | "sottotenente del GIS"
+       | "comandante dei vigili urbani di" Paese
+       ;
+
+PersonaF ::= "Pizzeria Milady"
+       | "bersagliera muscle mommy"
+       ;
+
+Paese ::= "Vergate" Vergate
+       | NomePaese" "PosizionePaese
+       ;
+
+Vergate ::= "di Sotto"
+       | "sul Membro"
+       | "alla Schiava"
+       | "al Negro"
+       | "Centro"
+       ;
+
+NomePaese ::= "Cazzinculia"
+       | "Cipollate"
+       | "Negraria"
+       | "Rottofreno"
+       ;
+
+PosizionePaese ::= "Sotto"
+       | "Sopra"
+       | "Centro"
+       | "Marina"
+       | "Al Monte"
+       | "Lagunara"
+       | "Palustre"
+       | "Grandangolare"
+       ;
