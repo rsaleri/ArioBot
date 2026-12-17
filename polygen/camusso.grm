@@ -18,8 +18,8 @@ Minaccia ::= "Non crediate" SottoMinaccia
        | "Ho un messaggio per voi da parte della" PersonaF ^ ", ma non credo vi meritiate nemmeno l'avviso di garanzia"
        ;
 
-Preghiera ::= "Quindi dai" Appellativo ^"... smettete di" AzioneFastidiosa
-       | "Pertanto sarebbe carino se voi" Appellativo "vi deste" AzioneCorrettiva
+Preghiera ::= "Quindi dai," Appellativo ^"... smettete di" AzioneFastidiosa
+       | "Pertanto sarebbe carino se voialtri" Appellativo "vi deste" AzioneCorrettiva
        ;
 
 Appellativo ::= "negri"
