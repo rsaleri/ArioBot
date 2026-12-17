@@ -36,6 +36,7 @@ from .game import (
     SisalDisabled,
     UnknownUser,
 )
+from .outbox import PersistentOutboxBot
 
 LOGGER = logging.getLogger(__name__)
 _SQLITE_INTEGER_MAX = (1 << 63) - 1
@@ -815,6 +816,9 @@ async def midnight_job(context: ContextTypes.DEFAULT_TYPE) -> None:
 
 async def _recover_missed_days(application: Application) -> None:
     store = application.bot_data["game_store"]
+    flush_pending = getattr(application.bot, "flush_pending", None)
+    if flush_pending:
+        await flush_pending(include_delayed=True)
     now = datetime.now(store.timezone)
     for chat_id in store.group_chat_ids():
         for day_text, ranking in store.close_pending_days(chat_id, now.date()):
@@ -829,8 +833,12 @@ async def _recover_missed_days(application: Application) -> None:
             await application.bot.send_message(chat_id, _format_final(result), parse_mode="HTML")
 
 
+async def retry_outbox_job(context: ContextTypes.DEFAULT_TYPE) -> None:
+    await context.application.bot.flush_pending()
+
+
 def build_application(token: str, store: GameStore) -> Application:
-    application = Application.builder().token(token).build()
+    application = Application.builder().bot(PersistentOutboxBot(token, store)).build()
     application.bot_data["game_store"] = store
     application.add_handler(CommandHandler("start", start_command, filters=filters.UpdateType.MESSAGE))
     application.add_handler(CommandHandler("help", help_command, filters=filters.UpdateType.MESSAGE))
@@ -858,6 +866,12 @@ def build_application(token: str, store: GameStore) -> Application:
         midnight_job,
         time=time(hour=0, minute=0, tzinfo=zone),
         name="daily-game-close",
+    )
+    application.job_queue.run_repeating(
+        retry_outbox_job,
+        interval=30,
+        first=30,
+        name="outbound-message-retry",
     )
     return application
 

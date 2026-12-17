@@ -41,6 +41,8 @@ La stagione va dal 1 gennaio alle 00:00 fino alla mezzanotte tra il 24 e il 25 d
 
 ## Configurazione Telegram
 
+Le risposte testuali del bot vengono salvate in una coda SQLite prima di essere inviate; dopo errori di rete o limitazioni Telegram il bot riprova automaticamente e recupera le voci pendenti al riavvio. Gli errori permanenti restano registrati nel database e nei log, senza bloccare gli altri messaggi. L’accodamento non condivide una transazione atomica con l’aggiornamento della partita: un arresto tra queste due operazioni non è recuperabile. Telegram non offre invii idempotenti: se il processo si interrompe dopo che Telegram ha ricevuto un messaggio ma prima che il bot ne registri la conferma, il retry può produrre un duplicato.
+
 1. Crea il bot tramite BotFather e configura `TELEGRAM_BOT_TOKEN`.
 2. Disattiva la modalità privacy del bot in BotFather (`/setprivacy` → `Disable`), altrimenti Telegram non gli consegna tutti i messaggi del gruppo.
 3. Aggiungilo al gruppo come amministratore: Telegram richiede privilegi da amministratore per consegnare gli aggiornamenti sulle reaction di gruppo. Il bot richiede gli aggiornamenti `message_reaction` e registra la modifica solo se conosce già il messaggio originale.

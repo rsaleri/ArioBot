@@ -7,6 +7,7 @@ import logging
 import random
 import sqlite3
 import threading
+import time
 import uuid
 from collections import Counter
 from datetime import date, datetime, timedelta
@@ -117,6 +118,19 @@ class GameStore:
                     sisal_enabled INTEGER NOT NULL DEFAULT 0,
                     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
                 );
+                CREATE TABLE IF NOT EXISTS outbound_messages (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    chat_id INTEGER NOT NULL,
+                    text TEXT NOT NULL,
+                    options_json TEXT NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'pending',
+                    attempts INTEGER NOT NULL DEFAULT 0,
+                    next_attempt_at REAL NOT NULL DEFAULT 0,
+                    last_error TEXT,
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                );
+                CREATE INDEX IF NOT EXISTS outbound_messages_pending_idx
+                    ON outbound_messages(status, next_attempt_at, id);
                 CREATE TABLE IF NOT EXISTS users (
                     chat_id INTEGER NOT NULL REFERENCES groups(chat_id),
                     user_id INTEGER NOT NULL,
@@ -1334,3 +1348,58 @@ class GameStore:
             "winning_balance": winner_balance,
             "activity_rankings": activity_rankings,
         }
+
+    def enqueue_outbound_message(self, chat_id: int, text: str, options_json: str) -> int:
+        with self._lock, self._connection:
+            cursor = self._connection.execute(
+                """INSERT INTO outbound_messages(chat_id, text, options_json)
+                   VALUES (?, ?, ?)""",
+                (chat_id, text, options_json),
+            )
+            return int(cursor.lastrowid)
+
+    def list_pending_outbound_messages(
+        self, *, now: float | None = None, include_delayed: bool = True
+    ) -> list[dict]:
+        query = "SELECT * FROM outbound_messages WHERE status = 'pending'"
+        parameters = ()
+        if not include_delayed:
+            query += " AND next_attempt_at <= ?"
+            parameters = (time.time() if now is None else now,)
+        query += " ORDER BY id"
+        with self._lock:
+            rows = self._connection.execute(query, parameters).fetchall()
+            return [dict(row) for row in rows]
+
+    def list_failed_outbound_messages(self) -> list[dict]:
+        with self._lock:
+            rows = self._connection.execute(
+                "SELECT * FROM outbound_messages WHERE status = 'failed' ORDER BY id"
+            ).fetchall()
+            return [dict(row) for row in rows]
+
+    def delete_outbound_message(self, message_id: int) -> None:
+        with self._lock, self._connection:
+            self._connection.execute(
+                "DELETE FROM outbound_messages WHERE id = ?", (message_id,)
+            )
+
+    def retry_outbound_message(
+        self, message_id: int, delay: float, error: str
+    ) -> None:
+        with self._lock, self._connection:
+            self._connection.execute(
+                """UPDATE outbound_messages
+                   SET attempts = attempts + 1, next_attempt_at = ?, last_error = ?
+                   WHERE id = ? AND status = 'pending'""",
+                (time.time() + delay, error, message_id),
+            )
+
+    def fail_outbound_message(self, message_id: int, error: str) -> None:
+        with self._lock, self._connection:
+            self._connection.execute(
+                """UPDATE outbound_messages
+                   SET status = 'failed', attempts = attempts + 1, last_error = ?
+                   WHERE id = ? AND status = 'pending'""",
+                (error, message_id),
+            )
