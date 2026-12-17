@@ -216,7 +216,7 @@ def _format_final(result: dict) -> str:
 
 async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if _is_group(update):
-        await update.effective_message.reply_text(HELP_TEXT, parse_mode=ParseMode.MARKDOWN_V2)
+        await update.effective_message.reply_text(HELP_TEXT, parse_mode=ParseMode.MARKDOWN)
 
 
 async def _authorize_group_admin(update: Update, context: ContextTypes.DEFAULT_TYPE) -> bool:
