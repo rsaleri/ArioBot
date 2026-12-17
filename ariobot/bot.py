@@ -722,8 +722,13 @@ async def sticker_response(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         not _is_group(update)
         or not sticker
         or getattr(sticker, "set_name", None) != "PrliatorClub"
-        or getattr(sticker, "emoji", None) != "💬"
     ):
+        return
+    emoji = getattr(sticker, "emoji", None)
+    if emoji == "🥷":
+        await camusso_command(update, context)
+        return
+    if emoji != "💬":
         return
     try:
         response = await asyncio.to_thread(_generate_polygen_reply)

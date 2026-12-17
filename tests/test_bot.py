@@ -1339,33 +1339,65 @@ class BotStickerResponseTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(generate_reply.call_count, 2)
 
+    async def test_prliator_club_ninja_sticker_gets_a_camusso_reply_in_groups(self):
+        with patch(
+            "ariobot.bot._generate_polygen_reply",
+            create=True,
+            return_value="Una risposta di Camusso.",
+        ) as generate_reply:
+            for chat_type in ("group", "supergroup"):
+                reply_text = AsyncMock()
+                update = SimpleNamespace(
+                    effective_message=SimpleNamespace(
+                        sticker=SimpleNamespace(set_name="PrliatorClub", emoji="🥷"),
+                        reply_text=reply_text,
+                    ),
+                    effective_chat=SimpleNamespace(type=chat_type),
+                )
+
+                await sticker_response(update, SimpleNamespace())
+
+                reply_text.assert_awaited_once_with("Una risposta di Camusso.")
+
+        self.assertEqual(generate_reply.call_count, 2)
+        self.assertTrue(all(
+            call.args[0].name == "camusso.grm"
+            for call in generate_reply.call_args_list
+        ))
+
     async def test_polygen_failure_sends_fallback_reply(self):
-        reply_text = AsyncMock()
-        update = SimpleNamespace(
-            effective_message=SimpleNamespace(
-                sticker=SimpleNamespace(set_name="PrliatorClub", emoji="💬"),
-                reply_text=reply_text,
-            ),
-            effective_chat=SimpleNamespace(type="group"),
-        )
         with patch(
             "ariobot.bot._generate_polygen_reply",
             create=True,
             side_effect=OSError("PolyGen non disponibile"),
         ) as generate_reply:
-            with self.assertLogs("ariobot.bot", level="ERROR"):
-                await sticker_response(update, SimpleNamespace())
+            for emoji in ("💬", "🥷"):
+                reply_text = AsyncMock()
+                update = SimpleNamespace(
+                    effective_message=SimpleNamespace(
+                        sticker=SimpleNamespace(set_name="PrliatorClub", emoji=emoji),
+                        reply_text=reply_text,
+                    ),
+                    effective_chat=SimpleNamespace(type="group"),
+                )
+                with self.assertLogs("ariobot.bot", level="ERROR"):
+                    await sticker_response(update, SimpleNamespace())
+                reply_text.assert_awaited_once_with(
+                    "Datti una calmata, negro. Al momento sono più stupido di Emma, e ho detto tutto!"
+                )
 
-        generate_reply.assert_called_once()
-        reply_text.assert_awaited_once_with("Datti una calmata, negro. Al momento sono più stupido di Emma, e ho detto tutto!")
+        self.assertEqual(generate_reply.call_count, 2)
+        self.assertEqual(generate_reply.call_args_list[1].args[0].name, "camusso.grm")
 
     async def test_other_stickers_and_private_messages_are_ignored(self):
         cases = (
             ("group", SimpleNamespace(set_name="OtherSet", emoji="💬")),
+            ("group", SimpleNamespace(set_name="OtherSet", emoji="🥷")),
             ("group", SimpleNamespace(set_name="PrliatorClub", emoji="❤️")),
             ("group", SimpleNamespace()),
             ("group", None),
             ("private", SimpleNamespace(set_name="PrliatorClub", emoji="💬")),
+            ("private", SimpleNamespace(set_name="PrliatorClub", emoji="🥷")),
         )
         with patch(
             "ariobot.bot._generate_polygen_reply", create=True
