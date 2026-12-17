@@ -8,7 +8,7 @@ I ::=   "title:    Le frasi dell'appuntato Camusso\n"
       ^ "created:  17/12/26"
 ;
 
-S ::= Minaccia ^ "\\!\n" ^ Preghiera ^ "\\!";
+S ::= Minaccia ^ "!\n" ^ Preghiera ^ "!";
 
 Minaccia ::= "Non crediate" SottoMinaccia
        | "Ci vedremo tutti davanti al" PersonaM
