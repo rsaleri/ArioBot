@@ -712,7 +712,7 @@ async def camusso_command(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
     except (OSError, subprocess.SubprocessError, RuntimeError):
         LOGGER.exception("Impossibile generare la risposta al comando /camusso con PolyGen")
         response = "Datti una calmata, negro. Al momento sono più stupido di Emma, e ho detto tutto!"
-    await message.reply_text(response, parse_mode=ParseMode.MARKDOWN_V2)
+    await message.reply_text(response)
 
 
 async def sticker_response(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:

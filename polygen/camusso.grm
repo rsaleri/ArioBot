@@ -13,7 +13,7 @@ S ::= Minaccia ^ "!\n" ^ Preghiera ^ "!";
 Minaccia ::= "Non crediate" SottoMinaccia
        | "Ci vedremo tutti davanti al" PersonaM
        | "Vi vedrete tutti davanti alla" PersonaF
-       | "L'ultima circolare del" PersonaM "stabilisce chiaramente che devo riportare solamente _fumus commissi delicti_, non le vostre stronzate"
+       | "L'ultima circolare del" PersonaM "stabilisce chiaramente che devo riportare solamente fumus commissi delicti, non le vostre stronzate"
        | "Ho un messaggio per voi da parte del" PersonaM ^ ", ma non credo vi meritiate nemmeno l'avviso di garanzia"
        | "Ho un messaggio per voi da parte della" PersonaF ^ ", ma non credo vi meritiate nemmeno l'avviso di garanzia"
        ;
