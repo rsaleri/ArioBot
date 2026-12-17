@@ -14,6 +14,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from telegram import Update
+from telegram.constants import ParseMode
 from telegram.error import TelegramError
 from telegram.ext import (
     Application,
@@ -215,7 +216,7 @@ def _format_final(result: dict) -> str:
 
 async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if _is_group(update):
-        await update.effective_message.reply_text(HELP_TEXT, parse_mode="Markdown")
+        await update.effective_message.reply_text(HELP_TEXT, parse_mode=ParseMode.MARKDOWN_V2)
 
 
 async def _authorize_group_admin(update: Update, context: ContextTypes.DEFAULT_TYPE) -> bool:
@@ -610,7 +611,7 @@ async def _money_command(
         await update.effective_message.reply_text(
             f"✅ Inviati {result['amount']} ArioCoin a {_html_user_name(recipient)}. "
             f"Saldo destinatario: {recipient['balance']}.",
-            parse_mode="HTML",
+            parse_mode=ParseMode.HTML,
         )
         return
 
@@ -629,7 +630,7 @@ async def _money_command(
         f"Risultato: <b>{result['outcome'].capitalize()}</b>. {outcome_messages[result['outcome']]}\n"
         f"Saldi — attaccante: {result['attacker']['balance']}, "
         f"attaccato: {result['defender']['balance']} ArioCoin.",
-        parse_mode="HTML",
+        parse_mode=ParseMode.HTML,
     )
 
 
@@ -658,7 +659,7 @@ async def leaderboard_command(update: Update, context: ContextTypes.DEFAULT_TYPE
     for position, user in enumerate(ranking, start=1):
         name = escape(user["display_name"])
         lines.append(f"{position}. {name} — {user['balance']} ArioCoin")
-    await update.effective_message.reply_text("\n".join(lines), parse_mode="HTML")
+    await update.effective_message.reply_text("\n".join(lines), parse_mode=ParseMode.HTML)
 
 
 async def capture_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -711,7 +712,7 @@ async def camusso_command(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
     except (OSError, subprocess.SubprocessError, RuntimeError):
         LOGGER.exception("Impossibile generare la risposta al comando /camusso con PolyGen")
         response = "Datti una calmata, negro. Al momento sono più stupido di Emma, e ho detto tutto!"
-    await message.reply_text(response)
+    await message.reply_text(response, parse_mode=ParseMode.MARKDOWN_V2)
 
 
 async def sticker_response(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -803,7 +804,7 @@ async def reaction_update(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         await context.application.bot.send_message(
             reaction_update.chat.id,
             f"⚠️ L'utente {user_name} sta tentando di farsi i pompini da solo.",
-            parse_mode="HTML",
+            parse_mode=ParseMode.HTML,
         )
 
 
@@ -813,7 +814,7 @@ async def _close_and_publish(application: Application, store: GameStore, day: da
         if not started_at or day < started_at.date():
             continue
         ranking = store.close_day(chat_id, day)
-        await application.bot.send_message(chat_id, _format_daily(ranking, day.isoformat()), parse_mode="HTML")
+        await application.bot.send_message(chat_id, _format_daily(ranking, day.isoformat()), parse_mode=ParseMode.HTML)
 
 
 async def midnight_job(context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -825,7 +826,7 @@ async def midnight_job(context: ContextTypes.DEFAULT_TYPE) -> None:
     if now.date() >= date(store.game_year, 12, 25):
         for chat_id in store.group_chat_ids():
             result = store.finalize_game(chat_id, now)
-            await context.application.bot.send_message(chat_id, _format_final(result), parse_mode="HTML")
+            await context.application.bot.send_message(chat_id, _format_final(result), parse_mode=ParseMode.HTML)
 
 
 async def _recover_missed_days(application: Application) -> None:
@@ -839,12 +840,12 @@ async def _recover_missed_days(application: Application) -> None:
             await application.bot.send_message(
                 chat_id,
                 _format_daily(ranking, day_text),
-                parse_mode="HTML",
+                parse_mode=ParseMode.HTML,
             )
     if now.date() >= date(store.game_year, 12, 25):
         for chat_id in store.group_chat_ids():
             result = store.finalize_game(chat_id, now)
-            await application.bot.send_message(chat_id, _format_final(result), parse_mode="HTML")
+            await application.bot.send_message(chat_id, _format_final(result), parse_mode=ParseMode.HTML)
 
 
 async def retry_outbox_job(context: ContextTypes.DEFAULT_TYPE) -> None:
