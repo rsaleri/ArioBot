@@ -92,3 +92,10 @@ polygen/polygen polygen/camusso.grm
 ```
 
 L'eseguibile incluso è per Linux x86 a 32 bit; il container installa il runtime a 32 bit necessario su Linux x86_64. Su piattaforme non compatibili serve un eseguibile Polygen adatto. I test della grammatica lo saltano se il binario incluso non è eseguibile nell'ambiente corrente.
+
+La grammatica indipendente `polygen/albertcorey.grm` racconta in modo umoristico la vicenda di Albert Corey e la sua maratona. Per generare cinque versioni o mostrarne le informazioni:
+
+```bash
+polygen/polygen -X 5 polygen/albertcorey.grm
+polygen/polygen -info polygen/albertcorey.grm
+```

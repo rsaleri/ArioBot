@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 POLYGEN = ROOT / "polygen" / "polygen"
 GRAMMAR = ROOT / "polygen" / "ario.grm"
 CAMUSSO_GRAMMAR = ROOT / "polygen" / "camusso.grm"
+ALBERT_COREY_GRAMMAR = ROOT / "polygen" / "albertcorey.grm"
 
 
 class PolygenGrammarTests(unittest.TestCase):
@@ -27,12 +28,12 @@ class PolygenGrammarTests(unittest.TestCase):
         if "usage: polygen" not in result.stdout + result.stderr:
             raise unittest.SkipTest("PolyGen non disponibile su questa piattaforma")
 
-    def run_polygen(self, *options):
+    def run_polygen(self, *options, grammar=GRAMMAR):
         with tempfile.TemporaryDirectory() as directory:
-            grammar = Path(directory) / GRAMMAR.name
-            shutil.copy2(GRAMMAR, grammar)
+            grammar_copy = Path(directory) / grammar.name
+            shutil.copy2(grammar, grammar_copy)
             return subprocess.run(
-                [str(POLYGEN), *options, str(grammar)],
+                [str(POLYGEN), *options, str(grammar_copy)],
                 check=True,
                 capture_output=True,
                 text=True,
@@ -96,6 +97,41 @@ class PolygenGrammarTests(unittest.TestCase):
         command = run.call_args.args[0]
         self.assertNotIn("-S", command)
         self.assertEqual(response, "Risposta generata.")
+
+    def test_albert_corey_grammar_passes_polygen_checker(self):
+        result = self.run_polygen("-t", grammar=ALBERT_COREY_GRAMMAR)
+
+        self.assertEqual(result.returncode, 0)
+
+    def test_albert_corey_info_describes_the_grammar(self):
+        result = self.run_polygen("-info", grammar=ALBERT_COREY_GRAMMAR)
+
+        self.assertIn("Albert Corey", result.stdout)
+        self.assertIn("language: italian", result.stdout)
+
+    def test_albert_corey_generates_varied_stories_with_ordered_milestones(self):
+        outputs = {
+            self.run_polygen("-seed", str(seed), grammar=ALBERT_COREY_GRAMMAR).stdout.strip()
+            for seed in range(1, 13)
+        }
+
+        self.assertTrue(all(outputs))
+        self.assertGreaterEqual(len(outputs), 3)
+
+        story = next(iter(outputs))
+        milestones = (
+            "Parigi, 1903",
+            "Stati Uniti",
+            "macelleria industriale",
+            "Saint Louis",
+            "2° miglio",
+            "4° miglio",
+            "7° miglio",
+            "Ultimo miglio",
+            "Albert arriva secondo",
+        )
+        positions = [story.index(milestone) for milestone in milestones]
+        self.assertEqual(positions, sorted(positions))
 
 
 if __name__ == "__main__":
