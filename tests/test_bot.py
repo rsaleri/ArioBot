@@ -1339,6 +1339,32 @@ class BotStickerResponseTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(generate_reply.call_count, 2)
 
+    async def test_prliator_club_water_droplets_sticker_uses_albert_corey_grammar(self):
+        with patch(
+            "ariobot.bot._generate_polygen_reply",
+            create=True,
+            return_value="Una risposta di Albert Corey.",
+        ) as generate_reply:
+            for chat_type in ("group", "supergroup"):
+                reply_text = AsyncMock()
+                update = SimpleNamespace(
+                    effective_message=SimpleNamespace(
+                        sticker=SimpleNamespace(set_name="PrliatorClub", emoji="💦"),
+                        reply_text=reply_text,
+                    ),
+                    effective_chat=SimpleNamespace(type=chat_type),
+                )
+
+                await sticker_response(update, SimpleNamespace())
+
+                reply_text.assert_awaited_once_with("Una risposta di Albert Corey.")
+
+        self.assertEqual(generate_reply.call_count, 2)
+        self.assertTrue(all(
+            call.args[0].name == "albertcorey.grm"
+            for call in generate_reply.call_args_list
+        ))
+
     async def test_prliator_club_ninja_sticker_gets_a_camusso_reply_in_groups(self):
         with patch(
             "ariobot.bot._generate_polygen_reply",
@@ -1371,7 +1397,7 @@ class BotStickerResponseTests(unittest.IsolatedAsyncioTestCase):
             create=True,
             side_effect=OSError("PolyGen non disponibile"),
         ) as generate_reply:
-            for emoji in ("💬", "🥷"):
+            for emoji in ("💬", "💦", "🥷"):
                 reply_text = AsyncMock()
                 update = SimpleNamespace(
                     effective_message=SimpleNamespace(
@@ -1386,8 +1412,11 @@ class BotStickerResponseTests(unittest.IsolatedAsyncioTestCase):
                     "Datti una calmata, negro. Al momento sono più stupido di Emma, e ho detto tutto!"
                 )
 
-        self.assertEqual(generate_reply.call_count, 2)
-        self.assertEqual(generate_reply.call_args_list[1].args[0].name, "camusso.grm")
+        self.assertEqual(generate_reply.call_count, 3)
+        self.assertEqual(
+            [call.args[0].name if call.args else None for call in generate_reply.call_args_list],
+            [None, "albertcorey.grm", "camusso.grm"],
+        )
 
     async def test_other_stickers_and_private_messages_are_ignored(self):
         cases = (
@@ -1397,6 +1426,7 @@ class BotStickerResponseTests(unittest.IsolatedAsyncioTestCase):
             ("group", SimpleNamespace()),
             ("group", None),
             ("private", SimpleNamespace(set_name="PrliatorClub", emoji="💬")),
+            ("private", SimpleNamespace(set_name="PrliatorClub", emoji="💦")),
             ("private", SimpleNamespace(set_name="PrliatorClub", emoji="🥷")),
         )
         with patch(

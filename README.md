@@ -48,7 +48,7 @@ Le risposte testuali del bot vengono salvate in una coda SQLite prima di essere 
 3. Aggiungilo al gruppo come amministratore: Telegram richiede privilegi da amministratore per consegnare gli aggiornamenti sulle reaction di gruppo. Il bot richiede gli aggiornamenti `message_reaction` e registra la modifica solo se conosce già il messaggio originale.
 4. In ciascun gruppo, un amministratore deve inviare `/start` per avviare la partita.
 
-Nei gruppi il bot risponde allo sticker associato all’emoji 💬 del set [PrliatorClub](https://t.me/addstickers/PrliatorClub) con un testo generato al momento dalla grammatica Polygen, che può essere una battuta o un monologo; allo sticker 🥷 risponde con una frase dell’appuntato Camusso. Entrambi funzionano anche se la partita non è stata avviata e, se la generazione non è disponibile, inviano una breve risposta di ripiego. Per ricevere gli sticker del gruppo, disattiva la modalità privacy in BotFather come indicato sopra.
+Nei gruppi il bot risponde agli sticker del set [PrliatorClub](https://t.me/addstickers/PrliatorClub): 💬 genera una battuta o un monologo con la grammatica `polygen/ario.grm`, 💦 una frase di Albert Corey con `polygen/albertcorey.grm` e 🥷 una frase dell’appuntato Camusso con `polygen/camusso.grm`. Le risposte funzionano anche se la partita non è stata avviata e, se la generazione non è disponibile, il bot invia una breve risposta di ripiego. Per ricevere gli sticker del gruppo, disattiva la modalità privacy in BotFather come indicato sopra.
 
 Gli aggiornamenti delle reaction non sono retroattivi: messaggi precedenti all'avvio o non ricevuti dal bot non possono essere attribuiti. Le reaction anonime sono attribuite al messaggio reagito, non al partecipante che ha reagito.
 

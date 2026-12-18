@@ -89,6 +89,11 @@ class PolygenGrammarTests(unittest.TestCase):
 
         self.assertTrue(response)
 
+    def test_bot_reply_generator_uses_the_albert_corey_grammar(self):
+        response = _generate_polygen_reply(ALBERT_COREY_GRAMMAR)
+
+        self.assertTrue(response)
+
     def test_bot_reply_generator_uses_the_grammar_start_symbol(self):
         completed = subprocess.CompletedProcess([], 0, stdout="Risposta generata.", stderr="")
         with patch("ariobot.bot.subprocess.run", return_value=completed) as run:

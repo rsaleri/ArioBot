@@ -44,6 +44,7 @@ _SQLITE_INTEGER_MAX = (1 << 63) - 1
 _POLYGEN_EXECUTABLE = Path(__file__).resolve().parents[1] / "polygen" / "polygen"
 _POLYGEN_GRAMMAR = Path(__file__).resolve().parents[1] / "polygen" / "ario.grm"
 _CAMUSSO_GRAMMAR = Path(__file__).resolve().parents[1] / "polygen" / "camusso.grm"
+_ALBERT_COREY_GRAMMAR = Path(__file__).resolve().parents[1] / "polygen" / "albertcorey.grm"
 
 
 HELP_TEXT = (
@@ -728,10 +729,17 @@ async def sticker_response(update: Update, context: ContextTypes.DEFAULT_TYPE) -
     if emoji == "🥷":
         await camusso_command(update, context)
         return
-    if emoji != "💬":
+    if emoji == "💦":
+        grammar = _ALBERT_COREY_GRAMMAR
+    elif emoji == "💬":
+        grammar = None
+    else:
         return
     try:
-        response = await asyncio.to_thread(_generate_polygen_reply)
+        if grammar:
+            response = await asyncio.to_thread(_generate_polygen_reply, grammar)
+        else:
+            response = await asyncio.to_thread(_generate_polygen_reply)
     except (OSError, subprocess.SubprocessError, RuntimeError):
         LOGGER.exception("Impossibile generare la risposta allo sticker con PolyGen")
         response = "Datti una calmata, negro. Al momento sono più stupido di Emma, e ho detto tutto!"
