@@ -2,62 +2,38 @@ I ::=   "title:    Albert Corey\n"
       ^ "author:   ArioBot\n"
       ^ "language: italian\n"
       ^ "status:   sperimentale\n"
-      ^ "topic:    maratona\n"
+      ^ "topic:    Albert Corey\n"
       ^ "audience: tutti\n"
-      ^ "disclaim: racconto umoristico ispirato alla vicenda di Albert Corey\n"
+      ^ "disclaim: frasi umoristiche ispirate alla vicenda di Albert Corey\n"
       ^ "created:  18/12/26"
 ;
 
-S ::= Racconto ;
+S ::= Frase ;
 
-Racconto ::= Parigi^"\n"^Dogana^"\n"^StatiUniti^"\n"^Macelleria^"\n"^Fuga^"\n"^Stadio^"\n"^SecondoMiglio^"\n"^QuartoMiglio^"\n"^SettimoMiglio^"\n"^UltimoMiglio ;
-
-Parigi ::= "Parigi, 1903. Dopo una notte d'amore, Albert crolla esausto e sospira: E' bello, scopare."
-         | "Parigi, 1903. Albert si lascia cadere sul letto, stremato: E' bello, scopare."
-         | "Parigi, 1903. Albert riprende fiato e conclude che E' bello, scopare."
+Frase ::= "E' bello, "^Azione^"."
+         | "Albert parte per "^Destinazione^" e finisce a "^Imprevisto^": e' bello, "^Azione^"."
+         | "Albert non capisce la domanda, ma corre lo stesso: e' bello, essere francesi (se sei francese)."
+         | "Il numero 7 e' suo; il motivo, ancora no. E' bello, "^Azione^"."
+         | "Corre per non vedere suo figlio e arriva secondo: e' bello, arrivare."
+         | "Parte per una vita nuova; la vita gli assegna il numero 7... e' bello, "^Azione^""
          ;
 
-Dogana ::= "Oh, Albert, penso di essere incinta, gli dice lei. Alla dogana Albert annuncia: E' bello, viaggiare."
-         | "La compagna lo avverte: Oh, Albert, penso di essere incinta. Poco dopo, alla dogana, lui dichiara: E' bello, viaggiare."
-         | "Lei gli confida di essere incinta; alla dogana Albert saluta Parigi dicendo: E' bello, viaggiare."
+Azione ::= "scopare"
+         | "viaggiare"
+         | "correre"
+         | "lavorare per caso durante uno sciopero"
+         | "arrivare secondi"
+         | "guadagnare terreno"
+         | "non essere indiani"
+         | "non essere negri"
          ;
 
-StatiUniti ::= "Arrivato negli Stati Uniti, per un anno vive di espedienti per le strade. E' bello, non morire d'inedia."
-              | "Negli Stati Uniti passa un anno arrangiandosi come puo' per strada. E' bello, non morire d'inedia"
-              | "Negli Stati Uniti tira avanti per un anno con piccoli espedienti e senza una casa. E' bello, non morire d'inedia"
-              ;
+Destinazione ::= "l'America"
+               | "evitare la paternita'"
+               | "andare a comprare il latte..."
+               ;
 
-Macelleria ::= "Durante uno sciopero entra nella macelleria industriale per rubare; il capo lo scambia per un crumiro e lo mette subito al lavoro. E' bello, lavorare."
-             | "Uno sciopero lo porta a tentare un furto nella macelleria industriale: il capo lo prende per un crumiro e gli assegna immediatamente un lavoro. E' bello, lavorare."
-             | "Per rubare durante uno sciopero, Albert si infila nella macelleria industriale. Il capo, convinto che sia un crumiro, lo assume sul posto. E' bello, lavorare."
+Imprevisto ::= "correre una maratona"
+             | "lavorare in una macelleria"
+             | "avere un figlio lontano"
              ;
-
-Fuga ::= "I macellai lo braccano per ucciderlo, ma Albert riesce a fuggire. E' bello, fuggire."
-       | "Quando i macellai si mettono a inseguirlo per farlo fuori, Albert scappa. E' bello, fuggire."
-       | "I macellai scoprono l'inganno e gli danno la caccia; Albert fugge a gambe levate. E' bello, fuggire."
-       ;
-
-Stadio ::= "Albert arriva allo stadio di Saint Louis. Gli chiedono se e' un atleta; lui risponde: Qu'est-ce que vous avez dit? Dagli spalti gridano: Ragazzi, abbiamo un francese! Bomba, dategli il numero 7! E' bello, il numero 7."
-         | "La fuga termina allo stadio di Saint Louis. Alla domanda se sia un atleta, Albert replica: Qu'est-ce que vous avez dit? Il pubblico esulta: Ragazzi, abbiamo un francese! Bomba, date il numero 7! E' bello, il numero 7."
-         | "Albert raggiunge lo stadio di Saint Louis. Gli domandano se e' un atleta; lui non capisce e fa: Qu'est-ce que vous avez dit? La tribuna risponde: Ragazzi, abbiamo un francese! Bomba, il numero 7 e' suo! E' bello, il numero 7."
-         ;
-
-SecondoMiglio ::= "2o miglio: Albert procede lento e costante. E' bello, correre."
-                | "2o miglio: senza fretta, Albert avanza lento e costante. E' bello, correre."
-                | "2o miglio: Albert tiene un passo lento ma regolare e pensa: E' bello, correre."
-                ;
-
-QuartoMiglio ::= "4o miglio: Albert guadagna terreno. E' bello, guadagnare terreno."
-               | "4o miglio: Albert recupera posizioni e guadagna terreno. E' bello, guadagnare terreno."
-               | "4o miglio: la strada scorre, Albert guadagna terreno e sorride: E' bello, guadagnare terreno."
-               ;
-
-SettimoMiglio ::= "7o miglio: in preda ai deliri della disidratazione, Albert ferma una coppia. Vuole vedere suo figlio e tornare in Francia. E' bello, delirare."
-                | "7o miglio: disidratato e delirante, Albert interrompe una coppia: vuole vedere suo figlio, poi tornare in Francia. E' bello, delirare."
-                | "7o miglio: Albert, confuso dalla disidratazione, si rivolge a una coppia e dice che deve vedere suo figlio e rientrare in Francia. E' bello, delirare."
-                ;
-
-UltimoMiglio ::= "Ultimo miglio: Albert arriva secondo. E' bello, arrivare secondi."
-               | "Ultimo miglio: Albert arriva secondo, tagliando il traguardo con grande fatica. E' bello, arrivare secondi."
-               | "Ultimo miglio: Albert arriva secondo, senza smettere di pensare alla Francia. E' bello, arrivare secondi."
-               ;

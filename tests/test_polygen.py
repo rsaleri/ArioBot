@@ -109,29 +109,18 @@ class PolygenGrammarTests(unittest.TestCase):
         self.assertIn("Albert Corey", result.stdout)
         self.assertIn("language: italian", result.stdout)
 
-    def test_albert_corey_generates_varied_stories_with_ordered_milestones(self):
-        outputs = {
+    def test_albert_corey_generates_varied_short_single_line_phrases(self):
+        outputs = [
             self.run_polygen("-seed", str(seed), grammar=ALBERT_COREY_GRAMMAR).stdout.strip()
-            for seed in range(1, 13)
-        }
+            for seed in range(1, 25)
+        ]
 
         self.assertTrue(all(outputs))
-        self.assertGreaterEqual(len(outputs), 3)
-
-        story = next(iter(outputs))
-        milestones = (
-            "Parigi, 1903",
-            "Stati Uniti",
-            "macelleria industriale",
-            "Saint Louis",
-            "2° miglio",
-            "4° miglio",
-            "7° miglio",
-            "Ultimo miglio",
-            "Albert arriva secondo",
-        )
-        positions = [story.index(milestone) for milestone in milestones]
-        self.assertEqual(positions, sorted(positions))
+        self.assertGreaterEqual(len(set(outputs)), 3)
+        for phrase in outputs:
+            self.assertEqual(len(phrase.splitlines()), 1)
+            self.assertLessEqual(len(phrase), 180)
+            self.assertTrue(phrase.endswith((".", "!", "?")))
 
 
 if __name__ == "__main__":
